@@ -1,0 +1,18 @@
+# What Tailorcut should decide for each call site, written down before running it.
+# Keyed by "<file>::<function>" relative to the app's root. The eval compares against these.
+
+helpdesk_app:
+  helpdesk/triage.py::triage_ticket:
+    kind: label
+    labels: [billing, bug, feature_request, account]
+  helpdesk/spam.py::is_spam:
+    kind: yes_no
+  helpdesk/orders.py::extract_order_details:
+    kind: extract
+    fields: [order_id, product, order_date, amount]
+  helpdesk/faq.py::rank_faqs:
+    kind: rank
+  helpdesk/faq.py::embed_texts:
+    kind: embed
+  helpdesk/replies.py::draft_reply:
+    kind: generate

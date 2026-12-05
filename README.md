@@ -13,7 +13,24 @@ If it can't prove a swap, it leaves the code alone and explains why.
 
 ## Status
 
-Planning. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build schedule.
+Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build schedule.
+
+| Piece | State |
+|---|---|
+| Call-site scanner (`scan.py`): finds OpenAI / Anthropic calls and follows how the reply is used | ✅ working, offline |
+| Classifier (`classify.py`): label / yes_no / extract / rank / embed / generate, from usage evidence | ✅ working, offline |
+| Demo app (`demo_apps/helpdesk_app`): one call site of each kind | ✅ with tests |
+| SIE model matching, rewrite, shadow-eval gate, PRs | ⏳ next (needs API keys) |
+
+## Try it
+
+```bash
+uv sync
+uv run tailorcut scan demo_apps/helpdesk_app
+uv run pytest
+```
+
+`scan` prints a table of call sites with their kind, the SIE model each could move to, and the evidence, and writes `.tailorcut/scan.json`. Copy `.env.example` to `.env` and add keys for the steps that call models.
 
 ## How it works (short)
 

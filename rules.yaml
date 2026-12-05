@@ -1,0 +1,70 @@
+# Tailorcut rules: every model, threshold and budget lives here.
+# Swapping a model or loosening a gate is a one-line change, as in the Superlinked cookbook.
+
+# Which SDK calls count as an LLM call site. Matched against the end of the call's attribute chain.
+call_patterns:
+  chat:
+    - chat.completions.create     # OpenAI chat
+    - responses.create            # OpenAI Responses API
+    - messages.create             # Anthropic
+  embed:
+    - embeddings.create           # OpenAI embeddings
+
+# The kinds of call site Tailorcut knows, and what each one migrates to on SIE.
+kinds:
+  label:
+    description: picks one label from a fixed set
+    target_model: fastino/GLiNER2.5-Decide
+    fallback_model: MoritzLaurer/deberta-v3-large-zeroshot-v2.0
+    sie_call: extract
+  yes_no:
+    description: answers a yes/no question about a text
+    target_model: fastino/GLiNER2.5-Decide
+    sie_call: extract
+  extract:
+    description: pulls named fields out of a text
+    target_model: fastino/gliner2-large-v1
+    sie_call: extract
+  rank:
+    description: orders candidates by relevance to a query
+    target_model: Qwen/Qwen3-Reranker-4B
+    sie_call: score
+  embed:
+    description: turns text into vectors
+    target_model: Qwen/Qwen3-Embedding-4B
+    sie_call: encode
+    needs_reindex: true
+  generate:
+    description: open-ended text; left alone
+    target_model: null
+
+# Words in a prompt that hint at a kind. Hints alone never decide a kind; usage evidence outranks them.
+prompt_hints:
+  label: ["classify", "categorize", "categorise", "one of:", "which category", "label"]
+  yes_no: ["yes or no", "yes/no", "true or false", "answer yes", "is this"]
+  extract: ["extract", "as json", "json object", "fields"]
+  rank: ["rank", "most relevant", "top ", "order by relevance", "sort by relevance"]
+
+# Below this confidence a call site is classified "generate" and left alone.
+min_confidence: 0.6
+
+# Shadow-eval gate: a migration is accepted only if the held-out half clears these.
+gate:
+  samples_per_site: 160         # split in half: tune / held-out
+  label_agreement: 0.95
+  yes_no_agreement: 0.95
+  extract_field_match: 0.90
+  rank_overlap_at_5: 0.80
+  embed_recall_at_10: 0.90
+  max_accuracy_drop_vs_frontier: 0.02   # where real labels exist
+
+# Rewrite step: the small model tries first, Claude on retry.
+rewrite:
+  small_model: Qwen/Qwen3.8-27B-FP8
+  small_model_attempts: 2
+  claude_model: claude-sonnet-5-5
+  claude_hard_model: claude-opus-5-5
+  claude_attempts: 3
+
+prices:
+  sie_credit_usd: 0.00001
