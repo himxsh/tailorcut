@@ -1,0 +1,317 @@
+# Downshift: detailed build plan
+
+**Infer-a-thon with Superlinked · Track 2: Agentic Engineering**
+
+> Downshift reads your codebase, finds every place that sends a frontier LLM a job a small specialist model can do, rewrites the call to run on SIE, and opens one PR per call site with evidence: agreement with the old model on real inputs, cost before and after, and a regression test that keeps the swap honest. If it can't prove a swap, it leaves the code alone and says why.
+
+---
+
+## 1. The problem
+
+Most production LLM calls aren't open-ended reasoning. They're:
+
+- "Classify this ticket as billing / bug / feature / account"
+- "Extract vendor, total, due date as JSON"
+- "Is this message spam? yes or no"
+- "Return the 5 most relevant results"
+- embeddings
+
+Teams send all of these to GPT-5 or Claude because it was the fastest way to ship. Small specialist models (classifiers, extractors, rerankers, embedders) do these jobs at a small fraction of the cost and latency. Nobody migrates, because **nobody can prove the swap won't quietly break something.**
+
+Superlinked's own site says it: *"Most AI tasks no longer need a frontier model."* Their docs include hand-written migration guides (OpenAI → SIE, OpenAI Decisions → SIE). **Downshift is those guides turned into an agent that does the migration and proves it.**
+
+---
+
+## 2. Positioning
+
+### vs. Darwin Router (winner, Superlinked × Qwen hackathon, Aug 2026)
+| | Darwin Router | Downshift |
+|---|---|---|
+| When it runs | While the app runs, on every request | During development, once per call site |
+| What it swaps | One chat model for another | A chat LLM for a **different kind of model** (classifier, extractor, reranker, embedder) |
+| What it produces | A routing decision | **A code change (PR)** with evidence and a regression test |
+| How quality is checked | qwen-max as a blind judge | Measured agreement in Python + the existing tests; no LLM judge |
+| Cost after deployment | Every request pays for routing; hard ones still hit the big model | Migrated call sites never touch a frontier model again |
+
+**The two work together:** Downshift removes what can be removed. The call sites that really need open-ended generation are the ones a runtime router should handle. Say this in the pitch.
+
+### vs. the cookbook's `route_coding_tasks_to_open_models_first`
+That recipe routes *coding tasks* to cheaper models. Downshift migrates *the app's own inference calls*. It builds on the same ideas: `rules.yaml`, Python as the judge, a Claude-only baseline for comparison.
+
+### Prior art checked (Dec 2026)
+No tool found that rewrites an app's LLM call sites to specialist models behind a shadow-evaluation gate. Nearby work:
+- NVIDIA's method for moving agents to small models (log calls, cluster them, assign specialists): a method, not a code-migration tool.
+- Runtime routers (Martian, NotDiamond): they only choose per request.
+- SPELL (LLM-written API migration scripts, checked by tests): migrates code libraries, not LLM calls.
+
+Cite these in the README.
+
+---
+
+## 3. What Downshift rewrites
+
+Five kinds of call site. Each has a target SIE model and a way to measure agreement.
+
+| Kind | Typical prompt | SIE target | SIE call | Agreement metric |
+|---|---|---|---|---|
+| **Pick a label** | "Classify as A/B/C/D, reply with the label" | `fastino/GLiNER2.5-Decide` | `extract` with an `output_schema` choice | Label agreement % (and accuracy on real labels where we have them) |
+| **Extract fields** | "Extract X, Y, Z as JSON" | `fastino/gliner2-large-v1` | `extract` with an object `output_schema` | Per-field normalised exact match, plus macro F1 |
+| **Yes/no** | "Is this spam? yes/no" | `GLiNER2.5-Decide` predicate | `extract` (predicate) | Agreement at a tuned threshold (tuned on one half of the samples, measured on the other) |
+| **Rank** | "Return the 5 most relevant IDs" | `Qwen/Qwen3-Reranker-4B` | `score` | Overlap@k and nDCG@k against the LLM's ranking |
+| **Embed** | `embeddings.create(...)` | `Qwen/Qwen3-Embedding-4B` | `encode` | Recall@k on a retrieval sample; **needs a re-index**, so the PR includes a re-index script |
+
+**Left alone, on purpose:** open-ended generation (emails, summaries, chat replies), tool-calling agent loops, prompts that depend on long conversation history. These are reported as "needs a generative model; consider a runtime router."
+
+### Example rewrite: label classification
+Before:
+```python
+resp = openai.chat.completions.create(
+    model="gpt-5",
+    messages=[{"role": "user", "content":
+        f"Classify this ticket as one of: billing, bug, feature_request, account. "
+        f"Reply with only the label.\n\nTicket: {ticket.body}"}],
+)
+category = resp.choices[0].message.content.strip().lower()
+```
+After:
+```python
+reply = sie.extract(
+    "fastino/GLiNER2.5-Decide",
+    Item(text=ticket.body),
+    output_schema={"category": {
+        "type": "choice",
+        "instructions": "Which team should handle this support ticket?",
+        "criteria": {
+            "billing": "charges, refunds, invoices, payment methods",
+            "bug": "something in the product is broken or erroring",
+            "feature_request": "asks for something the product doesn't do",
+            "account": "login, password, profile, access",
+        },
+    }},
+)
+category = top_choice(reply["data"]["category"])
+```
+
+### What each PR contains
+```
+<call site file>                          ← the rewritten call
+app/_downshift/sie_client.py              ← shared client with cold-start retries (added once per repo)
+tests/downshift/test_<site>_shadow.py     ← regression test: samples + recorded frontier outputs,
+                                            asserts agreement ≥ threshold
+downshift/evidence/<site>.md              ← agreement, disagreements, cost and latency before/after
+```
+
+---
+
+## 4. Architecture
+
+```
+repo ──► [1 Scan] ──► [2 Classify] ──► [3 Match model] ──► [4 Rewrite] ──► [5 Shadow eval gate] ──► PR + evidence
+         AST          GLiNER2.5-        Qwen3-Embedding     small model        Python decides          │
+         patterns     Decide            + Reranker over     first, Claude      (no LLM judge)          ▼
+                      (+ rules)         the SIE catalog     on retry           ◄── retry/escalate   [6 Memory]
+```
+
+The scan and the gate are **workflow** steps (Python, the same every time). The rewrite is the **agent** step: the steps aren't fixed, but code checks the result. That's the cookbook's "steps unknown, result checked" case.
+
+### Stage 1: Scan (Python)
+- Parse with `ast`. Find calls to `openai...chat.completions.create`, `openai...responses.create`, `openai...embeddings.create`, `anthropic...messages.create`, and LangChain `ChatOpenAI` / `ChatAnthropic` `.invoke`.
+- For each call site, record:
+  - the prompt template, with f-string pieces resolved where possible
+  - `response_format` / JSON mode
+  - the model
+  - **how the output is used**: data-flow over the next ~30 lines and the callers. Is it `.strip().lower()`, compared against a set of string literals, passed to `json.loads` and indexed by keys, sliced as a list of IDs?
+- Usage evidence counts for more than the prompt text. Code that compares the output against `{"billing","bug",...}` is a label-picking site, whatever the prompt says.
+
+### Stage 2: Classify the call site (SIE + rules)
+- Rules first: output compared to literals → label; `json.loads` + key access → extraction; `== "yes"` → yes/no; `embeddings.create` → embed.
+- **`GLiNER2.5-Decide`** for the rest, with a short choice of clearly different options: `label | extract | yes_no | rank | generate`. The cookbook found Decide weak at "what kind of coding task is this", but strong on short, clearly different labels, which is what this question is.
+- Low confidence → `generate` (leave the call alone). The safe default is not to migrate.
+
+### Stage 3: Match an SIE model (SIE)
+- The SIE model catalog (job, model id, capabilities, price, benchmark) is embedded once with **`Qwen3-Embedding-4B`**. The call site's description is embedded and the candidates are reranked with **`Qwen3-Reranker-4B`**.
+- Hard constraints in `rules.yaml`: available on Serverless, the input fits the model's window, the language is supported.
+- Output: a first-choice model and a fallback (e.g. Decide → `deberta-v3-large-zeroshot` for labels).
+
+### Stage 4: Rewrite (small model first, then Claude)
+- **Conversion:** prompt → Decide `criteria`, or gliner2 field `description`s, or reranker instruction. This is the real intelligence: writing one-line criteria for each label from the prompt plus examples of each label from the samples.
+- **First try:** `Qwen/Qwen3.8-27B-FP8` on SIE with `response_format` json_schema (strict). It outputs the conversion as structured JSON, and Python renders the code change from templates.
+  - The 8k-token window is tight, so send only the call site, its usage slice and the conversion schema.
+- **Escalate to Claude** (`claude-sonnet-5-5`, with `claude-opus-5-5` for repeat failures) when the gate fails. Claude gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_downshift/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
+- Budgets: 2 small-model attempts, 3 Claude attempts. Then give up and record why.
+
+### Stage 5: Shadow-eval gate (Python decides)
+For each call site:
+1. **Samples:** see §5. 100–200 per site, split into a **tune** half and a **held-out** half.
+2. **Frontier outputs:** run the original call once on all samples and cache them. This is the baseline; it costs real tokens, so it's capped.
+3. **SIE outputs:** run the rewritten call.
+4. **Accept only if all of these hold:**
+   - agreement on the held-out half ≥ the threshold for that kind of call (`rules.yaml`: label 95%, extraction field match 90%, yes/no 95%, rank overlap@5 0.8, embed recall@10 0.9)
+   - where real labels exist: SIE accuracy ≥ frontier accuracy − 2 points (**we also report when SIE beats the frontier model**)
+   - the repo's existing tests still pass
+   - the rewritten code type-checks and doesn't change the call site's return type
+5. Thresholds (e.g. a yes/no probability cut-off) are tuned **only on the tune half**. No leakage.
+
+### Stage 6: Memory
+Each accepted conversion is stored: `(kind, prompt embedding, labels/fields, criteria written, model, agreement)`. The next call site, or the next repo, retrieves similar accepted conversions as few-shot examples for stage 4. Rejected conversions are stored with the reason. Show this as "attempts needed per accepted migration" going down across the evaluation run.
+
+---
+
+## 5. Sample inputs (the main risk)
+
+In order of preference:
+1. **Logged production inputs** (`--samples path.jsonl`), if the user has them. The best evidence.
+2. **A public dataset matched to the task**, picked by retrieving over a small registry of datasets:
+   - labels: Banking77, AG News, a customer-support ticket dataset
+   - extraction: SROIE / CORD receipts
+   - yes/no: SMS Spam Collection
+   - rank: BEIR / MS MARCO subsets
+3. **Synthetic inputs generated by Claude** from the prompt. Always labelled **synthetic** in the evidence file and never used alone for the headline numbers.
+
+Public datasets come with **real labels**, so we can show the case judges care about: *"the frontier model was right 91% of the time; Decide was right 90%; they agreed 94%; it costs 1/40th as much."*
+
+---
+
+## 6. Evaluation
+
+### Repos to migrate
+- **Two demo apps we build** (realistic, small, with tests):
+  - `helpdesk-app`: ticket triage (label), spam filter (yes/no), FAQ search (rank + embed), reply drafting (generate; **should be left alone**)
+  - `invoice-app`: field extraction from invoice text (extract), vendor categorisation (label), anomaly note (generate; left alone)
+- **1–2 real open-source repos** that call OpenAI for classification or extraction (find candidates on day 1 with GitHub code search). Results on real code count for a lot with judges.
+
+### Metrics
+| Metric | Definition |
+|---|---|
+| **Correct decisions** | Of all call sites: migrated-and-passed, plus correctly left alone. Compared with labels we write down **before** running |
+| Agreement / accuracy | Per migrated site, on held-out samples, compared with the frontier model and with real labels |
+| **Cost reduction** | Frontier $/1k calls vs SIE $/1k calls, per site and for the whole app |
+| Latency | p50/p95 before vs after |
+| Agent cost | What Downshift spent per migration (SIE credits + Claude tokens) |
+| Escalation rate | % of conversions done by the small model vs needing Claude |
+| Wrong migrations | Sites migrated that our labels say shouldn't be (target: 0) |
+
+### Baselines and comparisons
+1. **Naive swap:** replace the model name with Qwen3.8-27B on SIE and keep the chat prompt. Shows why converting to a specialist model matters (cost and accuracy).
+2. **Claude-only rewrite:** Claude does every conversion. Shows what routing the rewrite step to a small model saves.
+3. **No memory:** shows memory reducing the attempts needed.
+
+Headline we want: *"On 2 apps (N call sites), Downshift migrated K with ≥95% agreement, left M alone correctly, and cut the apps' inference cost by X%. Every PR comes with its own regression test."*
+
+---
+
+## 7. Demo (3 minutes)
+
+1. `downshift scan helpdesk-app`: a table of call sites with their kind and proposed model; "reply drafting → left alone" is visible.
+2. `downshift run`: live for one site, showing the prompt converted to Decide criteria, the shadow eval going green, the PR diff.
+3. A site that **fails** the gate: show the evidence ("78% agreement; confuses bug and account on login errors"), so it stays unmigrated. Honest outcomes build trust.
+4. The scoreboard: cost before/after for the whole app, comparisons with the baselines.
+5. Close: "Darwin Router picks a chat model per request. Downshift removes the chat model where it isn't needed, with the proof attached."
+
+UI: a CLI with rich tables, plus a static HTML report (evidence pages + scoreboard). Add a small web dashboard only if time allows.
+
+---
+
+## 8. Tech stack
+
+- Python 3.12, `uv`, laid out like the cookbook (`rules.yaml`, offline `selfcheck.py`, `runs/<timestamp>/` outputs)
+- `sie_sdk` (`SIEClient(api_key=..., base_url=...)`; `extract`, `score`, `encode`), with cold-start retries as in the cookbook's `sie_calls.py`
+- OpenAI-compatible client against SIE for `/v1/chat/completions` (Qwen3.8-27B, strict json_schema)
+- `anthropic` SDK for the escalation tool loop
+- `libcst` for code rewrites that keep formatting and comments (better than regenerating whole files); `ast` for scanning
+- `gh` CLI / PyGithub to open PRs; one branch per call site
+- SQLite + numpy for memory and cached frontier outputs
+
+```
+downshift/
+  rules.yaml                 # thresholds, models, budgets, prices
+  downshift/
+    scan.py                  # AST scan + usage analysis → CallSite
+    classify.py              # rules + Decide → kind
+    catalog.py               # SIE catalog index, embed + rerank match
+    convert.py               # prompt → criteria / fields / instruction (small model, then Claude)
+    rewrite.py               # libcst code transforms per kind
+    samples.py               # logs / dataset registry / synthetic
+    shadow.py                # frontier cache, SIE run, metrics, gate
+    escalate.py              # Claude tool loop
+    memory.py                # accepted / rejected conversions
+    pr.py                    # branch, evidence md, regression test, PR
+    cli.py                   # scan | run | report
+  templates/                 # SIE client helper, shadow test template, evidence template
+  demo_apps/
+    helpdesk-app/
+    invoice-app/
+  eval/
+    expected.yaml            # labels per call site, written before runs
+    run_eval.py              # Downshift + baselines → results.jsonl
+    report.py                # scoreboard + HTML
+  selfcheck.py               # offline checks with stand-in replies, no API calls
+```
+
+---
+
+## 9. Build schedule
+
+**Confirm the real deadline in the WhatsApp group.** The Luma page says Dec 1–7 for building and Dec 12 for evaluation, but also says problem statements come out Dec 5.
+
+| Day | Goal | Done when |
+|---|---|---|
+| **1** | Check what SIE can do, and build the demo apps | `GET /v1/models` checked (Decide, gliner2, reranker, embedder, Qwen3.8-27B; whether GLM-5.3-Flash works; context windows). Both demo apps built with tests. Expected outcomes in `eval/expected.yaml` |
+| **2** | Scan + shadow eval for one kind (labels) | Hand-written Decide rewrite of `helpdesk-app` triage passes the gate end to end → **a working, measured product on day 2** |
+| **3** | Classify + catalog match + automated conversion for labels and yes/no | `downshift run` migrates the triage and spam sites without help |
+| **4** | Extraction + rank + embed (re-index script) | All 5 kinds on the demo apps; first scoreboard |
+| **5** | Claude escalation + memory + baselines | Failing sites retried by Claude; naive-swap and Claude-only baselines scored |
+| **6** | Real repos + PR generation + evidence report | PRs opened on our forks of 1–2 real repos; HTML report |
+| **7** | Polish | README with results and related work, 3-min video, failure analysis, `selfcheck.py` green |
+
+Fallback order if time runs short: drop embeddings (re-index is fiddly) → drop real-repo PRs (demo apps only) → drop memory. **Never drop the shadow-eval gate or the cost numbers.**
+
+---
+
+## 10. Team roles (2–4 people)
+
+- **Scanner/rewriter:** `scan.py`, `classify.py`, `rewrite.py` (libcst), PR generation.
+- **SIE + evaluation:** catalog matching, `shadow.py`, samples and datasets, metrics, baselines.
+- **Agent:** `convert.py` prompts, Claude escalation loop, memory.
+- **Demo apps + product:** the two demo apps, HTML report, README, video, pitch.
+
+Solo: days 1–2 demo app + label path end to end, days 3–4 extract and yes/no, day 5 escalation, days 6–7 report and video. Skip rank and embed.
+
+---
+
+## 11. Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| No realistic sample inputs | Public datasets with real labels; synthetic data clearly marked; `--samples` for logged inputs |
+| The frontier model itself is wrong, so "agreement" is a misleading target | Report accuracy on real labels next to agreement; highlight cases where SIE is right and GPT was wrong |
+| Qwen3.8-27B's 8k window on Serverless | Send only the call site + usage slice; strict json_schema output; Claude for larger contexts |
+| Decide's probabilities need calibrating | Tune thresholds on the tune half, report on the held-out half |
+| Data-flow analysis of output usage is hard in general | Cover common patterns; anything ambiguous goes to `generate` (not migrated). False negatives are fine; false positives aren't |
+| Cost of frontier calls for baselines | Cap samples per site; cache frontier outputs; use cheaper frontier models in demo apps where realistic |
+| SIE cold starts during the demo | Warm the models before demoing; recorded backup run |
+| Judges think "this is Darwin Router again" | First 30 seconds of the pitch: code migration vs runtime routing (§2) |
+| Name collision: `downshift` is also a popular React library | Fine for a hackathon repo; mention "Downshift (agent)" in the README if it causes confusion |
+
+---
+
+## 12. Judging criteria → what we show
+
+| They asked for | Downshift shows |
+|---|---|
+| Agent quality and reasoning | Reads code and data flow; turns prompts into model-specific schemas; escalation with logged reasons; knows when *not* to act |
+| SIE used meaningfully | SIE runs the agent (Decide, Embedding, Reranker, Qwen3.8-27B) **and** is the migration target (Decide, gliner2, Reranker, Embedding) |
+| Not an LLM wrapper | AST scan, libcst rewrites, a Python-decided shadow-eval gate, committed regression tests |
+| Originality | No existing tool migrates LLM call sites to specialist models behind a measured gate |
+| Something that works | Real PRs on real repos with cost and accuracy numbers |
+
+---
+
+## 13. Check on day 1 (not yet verified)
+
+- [ ] SIE Serverless `GET /v1/models`: availability, `capabilities.tools`, `capabilities.grammar`, context windows for every model above
+- [ ] GLM-5.3-Flash on Serverless (listed with a price in the catalog; the cookbook got "unavailable" on 8 Nov)
+- [ ] Exact Decide `choice` / predicate response shape (write `top_choice` against it)
+- [ ] `encode` response shape and vector dimensions for Qwen3-Embedding-4B
+- [ ] US-region API key (EU keys can't run inference yet, per the FAQ)
+- [ ] Free-credit amount on signup, and per-key rate limits for generation
