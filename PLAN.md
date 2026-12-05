@@ -1,8 +1,8 @@
-# Downshift: detailed build plan
+# Tailorcut: detailed build plan
 
 **Infer-a-thon with Superlinked · Track 2: Agentic Engineering**
 
-> Downshift reads your codebase, finds every place that sends a frontier LLM a job a small specialist model can do, rewrites the call to run on SIE, and opens one PR per call site with evidence: agreement with the old model on real inputs, cost before and after, and a regression test that keeps the swap honest. If it can't prove a swap, it leaves the code alone and says why.
+> Tailorcut reads your codebase, finds every place that sends a frontier LLM a job a small specialist model can do, rewrites the call to run on SIE, and opens one PR per call site with evidence: agreement with the old model on real inputs, cost before and after, and a regression test that keeps the swap honest. If it can't prove a swap, it leaves the code alone and says why.
 
 ---
 
@@ -18,14 +18,14 @@ Most production LLM calls aren't open-ended reasoning. They're:
 
 Teams send all of these to GPT-5 or Claude because it was the fastest way to ship. Small specialist models (classifiers, extractors, rerankers, embedders) do these jobs at a small fraction of the cost and latency. Nobody migrates, because **nobody can prove the swap won't quietly break something.**
 
-Superlinked's own site says it: *"Most AI tasks no longer need a frontier model."* Their docs include hand-written migration guides (OpenAI → SIE, OpenAI Decisions → SIE). **Downshift is those guides turned into an agent that does the migration and proves it.**
+Superlinked's own site says it: *"Most AI tasks no longer need a frontier model."* Their docs include hand-written migration guides (OpenAI → SIE, OpenAI Decisions → SIE). **Tailorcut is those guides turned into an agent that does the migration and proves it.**
 
 ---
 
 ## 2. Positioning
 
 ### vs. Darwin Router (winner, Superlinked × Qwen hackathon, Aug 2026)
-| | Darwin Router | Downshift |
+| | Darwin Router | Tailorcut |
 |---|---|---|
 | When it runs | While the app runs, on every request | During development, once per call site |
 | What it swaps | One chat model for another | A chat LLM for a **different kind of model** (classifier, extractor, reranker, embedder) |
@@ -33,10 +33,10 @@ Superlinked's own site says it: *"Most AI tasks no longer need a frontier model.
 | How quality is checked | qwen-max as a blind judge | Measured agreement in Python + the existing tests; no LLM judge |
 | Cost after deployment | Every request pays for routing; hard ones still hit the big model | Migrated call sites never touch a frontier model again |
 
-**The two work together:** Downshift removes what can be removed. The call sites that really need open-ended generation are the ones a runtime router should handle. Say this in the pitch.
+**The two work together:** Tailorcut removes what can be removed. The call sites that really need open-ended generation are the ones a runtime router should handle. Say this in the pitch.
 
 ### vs. the cookbook's `route_coding_tasks_to_open_models_first`
-That recipe routes *coding tasks* to cheaper models. Downshift migrates *the app's own inference calls*. It builds on the same ideas: `rules.yaml`, Python as the judge, a Claude-only baseline for comparison.
+That recipe routes *coding tasks* to cheaper models. Tailorcut migrates *the app's own inference calls*. It builds on the same ideas: `rules.yaml`, Python as the judge, a Claude-only baseline for comparison.
 
 ### Prior art checked (Dec 2026)
 No tool found that rewrites an app's LLM call sites to specialist models behind a shadow-evaluation gate. Nearby work:
@@ -48,7 +48,7 @@ Cite these in the README.
 
 ---
 
-## 3. What Downshift rewrites
+## 3. What Tailorcut rewrites
 
 Five kinds of call site. Each has a target SIE model and a way to measure agreement.
 
@@ -95,10 +95,10 @@ category = top_choice(reply["data"]["category"])
 ### What each PR contains
 ```
 <call site file>                          ← the rewritten call
-app/_downshift/sie_client.py              ← shared client with cold-start retries (added once per repo)
-tests/downshift/test_<site>_shadow.py     ← regression test: samples + recorded frontier outputs,
+app/_tailorcut/sie_client.py              ← shared client with cold-start retries (added once per repo)
+tests/tailorcut/test_<site>_shadow.py     ← regression test: samples + recorded frontier outputs,
                                             asserts agreement ≥ threshold
-downshift/evidence/<site>.md              ← agreement, disagreements, cost and latency before/after
+tailorcut/evidence/<site>.md              ← agreement, disagreements, cost and latency before/after
 ```
 
 ---
@@ -137,7 +137,7 @@ The scan and the gate are **workflow** steps (Python, the same every time). The 
 - **Conversion:** prompt → Decide `criteria`, or gliner2 field `description`s, or reranker instruction. This is the real intelligence: writing one-line criteria for each label from the prompt plus examples of each label from the samples.
 - **First try:** `Qwen/Qwen3.8-27B-FP8` on SIE with `response_format` json_schema (strict). It outputs the conversion as structured JSON, and Python renders the code change from templates.
   - The 8k-token window is tight, so send only the call site, its usage slice and the conversion schema.
-- **Escalate to Claude** (`claude-sonnet-5-5`, with `claude-opus-5-5` for repeat failures) when the gate fails. Claude gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_downshift/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
+- **Escalate to Claude** (`claude-sonnet-5-5`, with `claude-opus-5-5` for repeat failures) when the gate fails. Claude gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_tailorcut/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
 - Budgets: 2 small-model attempts, 3 Claude attempts. Then give up and record why.
 
 ### Stage 5: Shadow-eval gate (Python decides)
@@ -187,7 +187,7 @@ Public datasets come with **real labels**, so we can show the case judges care a
 | Agreement / accuracy | Per migrated site, on held-out samples, compared with the frontier model and with real labels |
 | **Cost reduction** | Frontier $/1k calls vs SIE $/1k calls, per site and for the whole app |
 | Latency | p50/p95 before vs after |
-| Agent cost | What Downshift spent per migration (SIE credits + Claude tokens) |
+| Agent cost | What Tailorcut spent per migration (SIE credits + Claude tokens) |
 | Escalation rate | % of conversions done by the small model vs needing Claude |
 | Wrong migrations | Sites migrated that our labels say shouldn't be (target: 0) |
 
@@ -196,17 +196,17 @@ Public datasets come with **real labels**, so we can show the case judges care a
 2. **Claude-only rewrite:** Claude does every conversion. Shows what routing the rewrite step to a small model saves.
 3. **No memory:** shows memory reducing the attempts needed.
 
-Headline we want: *"On 2 apps (N call sites), Downshift migrated K with ≥95% agreement, left M alone correctly, and cut the apps' inference cost by X%. Every PR comes with its own regression test."*
+Headline we want: *"On 2 apps (N call sites), Tailorcut migrated K with ≥95% agreement, left M alone correctly, and cut the apps' inference cost by X%. Every PR comes with its own regression test."*
 
 ---
 
 ## 7. Demo (3 minutes)
 
-1. `downshift scan helpdesk-app`: a table of call sites with their kind and proposed model; "reply drafting → left alone" is visible.
-2. `downshift run`: live for one site, showing the prompt converted to Decide criteria, the shadow eval going green, the PR diff.
+1. `tailorcut scan helpdesk-app`: a table of call sites with their kind and proposed model; "reply drafting → left alone" is visible.
+2. `tailorcut run`: live for one site, showing the prompt converted to Decide criteria, the shadow eval going green, the PR diff.
 3. A site that **fails** the gate: show the evidence ("78% agreement; confuses bug and account on login errors"), so it stays unmigrated. Honest outcomes build trust.
 4. The scoreboard: cost before/after for the whole app, comparisons with the baselines.
-5. Close: "Darwin Router picks a chat model per request. Downshift removes the chat model where it isn't needed, with the proof attached."
+5. Close: "Darwin Router picks a chat model per request. Tailorcut removes the chat model where it isn't needed, with the proof attached."
 
 UI: a CLI with rich tables, plus a static HTML report (evidence pages + scoreboard). Add a small web dashboard only if time allows.
 
@@ -223,9 +223,9 @@ UI: a CLI with rich tables, plus a static HTML report (evidence pages + scoreboa
 - SQLite + numpy for memory and cached frontier outputs
 
 ```
-downshift/
+tailorcut/
   rules.yaml                 # thresholds, models, budgets, prices
-  downshift/
+  tailorcut/
     scan.py                  # AST scan + usage analysis → CallSite
     classify.py              # rules + Decide → kind
     catalog.py               # SIE catalog index, embed + rerank match
@@ -243,7 +243,7 @@ downshift/
     invoice-app/
   eval/
     expected.yaml            # labels per call site, written before runs
-    run_eval.py              # Downshift + baselines → results.jsonl
+    run_eval.py              # Tailorcut + baselines → results.jsonl
     report.py                # scoreboard + HTML
   selfcheck.py               # offline checks with stand-in replies, no API calls
 ```
@@ -258,7 +258,7 @@ downshift/
 |---|---|---|
 | **1** | Check what SIE can do, and build the demo apps | `GET /v1/models` checked (Decide, gliner2, reranker, embedder, Qwen3.8-27B; whether GLM-5.3-Flash works; context windows). Both demo apps built with tests. Expected outcomes in `eval/expected.yaml` |
 | **2** | Scan + shadow eval for one kind (labels) | Hand-written Decide rewrite of `helpdesk-app` triage passes the gate end to end → **a working, measured product on day 2** |
-| **3** | Classify + catalog match + automated conversion for labels and yes/no | `downshift run` migrates the triage and spam sites without help |
+| **3** | Classify + catalog match + automated conversion for labels and yes/no | `tailorcut run` migrates the triage and spam sites without help |
 | **4** | Extraction + rank + embed (re-index script) | All 5 kinds on the demo apps; first scoreboard |
 | **5** | Claude escalation + memory + baselines | Failing sites retried by Claude; naive-swap and Claude-only baselines scored |
 | **6** | Real repos + PR generation + evidence report | PRs opened on our forks of 1–2 real repos; HTML report |
@@ -291,13 +291,12 @@ Solo: days 1–2 demo app + label path end to end, days 3–4 extract and yes/no
 | Cost of frontier calls for baselines | Cap samples per site; cache frontier outputs; use cheaper frontier models in demo apps where realistic |
 | SIE cold starts during the demo | Warm the models before demoing; recorded backup run |
 | Judges think "this is Darwin Router again" | First 30 seconds of the pitch: code migration vs runtime routing (§2) |
-| Name collision: `downshift` is also a popular React library | Fine for a hackathon repo; mention "Downshift (agent)" in the README if it causes confusion |
 
 ---
 
 ## 12. Judging criteria → what we show
 
-| They asked for | Downshift shows |
+| They asked for | Tailorcut shows |
 |---|---|
 | Agent quality and reasoning | Reads code and data flow; turns prompts into model-specific schemas; escalation with logged reasons; knows when *not* to act |
 | SIE used meaningfully | SIE runs the agent (Decide, Embedding, Reranker, Qwen3.8-27B) **and** is the migration target (Decide, gliner2, Reranker, Embedding) |
