@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 runs/
 .tailorcut/
+
+# Local docs: deck, diagrams (not part of the repo)
+docs/
