@@ -31,11 +31,13 @@ Full numbers: [eval/results.md](eval/results.md). Raw runs: `eval/out/`. Every n
 What this shows, honestly:
 - **Writing the conversion matters.** Naive conversions average 80% on the gate metric and fall apart on extraction (64% on order fields); written ones average 90–91%.
 - **The gate does its job.** Most sites land just under 95%, and Tailorcut leaves them alone rather than shipping a regression. Spam flips between pass and fail across modes at 91–93%, so that site sits right on the threshold.
-- **The cheap first model didn't pay off.** DeepSeek V4.1 Flash alone migrated more sites and spent fewer credits converting than GLM-5.3-Flash followed by DeepSeek, because GLM's reasoning tokens cost more. Memory made no measurable difference on 8 sites. So DeepSeek V4.1 Flash is now the default first model (`rewrite.first_model` in `rules.yaml`); the table shows the runs from before the switch.
+- **The cheap first model didn't pay off.** In the first run (table above), DeepSeek V4.1 Flash alone migrated 3 sites against 1 for GLM-5.3-Flash first, and spent 37% less converting, because GLM's reasoning tokens cost more. So DeepSeek is now the default first model (`rewrite.first_model` in `rules.yaml`).
+- **A second run, with gliner2 healthy, kept the cost result but not the site count.** DeepSeek first again had the best mean gate metric (90.6% vs 87.7%) and the lowest conversion spend (9,688 vs 13,764 credits), but migrated 1 site to GLM-first's 2. The spam check sits right on the 95% line and flips between runs, so migration counts on 8 sites are noisy; mean gate metric and cost are the steadier signals. Full tables: `eval/results.md` (second run) and `eval/out/run1-gliner2-outage/results.md` (first run).
+- **Memory made no measurable difference** on 8 sites in either run.
 - **SIE's gliner2 models were returning intermittent "internal error, retry" responses during the run.** The gate counts an error as a failure, and that cost the extraction sites.
 - **Demo fairness:** an earlier run capped the spam call at 5 and then 50 tokens. DeepSeek spends those on reasoning and replies with nothing, which made the before model look worse than it is. The demo now sets no cap, and the numbers above come from that run.
 
-The whole evaluation (four modes, both apps) cost about $2.70 in SIE credits.
+The first evaluation (four modes, both apps) cost about $2.70 in SIE credits, the second about $0.78. A separate run on 160 real SMS messages (`eval/real_data.md`) rejected the spam swap at 87.4%, against 94.5% on synthetic samples.
 
 
 ## Try it

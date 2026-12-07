@@ -200,8 +200,8 @@ const rule = (s, name, x, y, w, color) => s.addShape(pres.shapes.LINE, { objectN
     s.addShape(pres.shapes.OVAL, { objectName: `score ${i + 1}`, x: X(v) - 0.1, y: cy, w: 0.2, h: 0.2, fill: { color: ok ? HEX.pass : HEX.cut }, line: { type: "none" } });
     T(s, `${(v * 100).toFixed(1)}%  ${note}`, { objectName: `result ${i + 1}`, x: 7.4, y, w: 2.1, h: rh - 0.05, fontSize: 10.5, color: ok ? C.accent2 : C.text1, valign: "middle", bold: ok });
   });
-  T(s, [{ text: "Dot: ", options: { bold: true } }, { text: "held-out agreement after forgiving correct answers.  " },
-        { text: "Bar: ", options: { bold: true } }, { text: "that site's gate. DeepSeek V4.1 Flash writing every conversion, 160 samples per site." }],
+  T(s, [{ text: "Dot: ", options: { bold: true } }, { text: "held-out agreement, correct answers forgiven.  " },
+        { text: "Bar: ", options: { bold: true } }, { text: "the site's gate. First run, DeepSeek first. Sites near the line can flip between runs." }],
     { objectName: "plot key", x: 0.6, y: 4.82, w: 8.8, h: 0.25, fontSize: 9.5, color: C.text2 });
   s.addNotes("Two sites cleared the agreement bar but were still refused because accuracy on known answers fell by more than two points. Nothing that missed the gate was changed. Embedding calls are reported but not rewritten, because switching embedders means re-indexing stored vectors.");
 }
@@ -218,9 +218,9 @@ const rule = (s, name, x, y, w, color) => s.addShape(pres.shapes.LINE, { objectN
     catAxisLineShow: false, valGridLine: { style: "none" }, catGridLine: { style: "none" }, showLegend: false, catAxisOrientation: "maxMin",
   });
   T(s, [
-    { text: "Mean gate metric over the 8 gated sites.", options: { breakLine: true, color: HEX.mute, italic: true, paraSpaceAfter: 12 } },
+    { text: "Mean gate metric over the 8 gated sites, first run.", options: { breakLine: true, color: HEX.mute, italic: true, paraSpaceAfter: 12 } },
     { text: "Copying option names from the code falls 11 points short. Extraction suffers most: 64% on order fields.", options: { breakLine: true, paraSpaceAfter: 12 } },
-    { text: "DeepSeek alone migrated 3 sites, against 1 for the cheaper-first setup, and spent 37% less converting. It is now the default.", options: { bold: true } },
+    { text: "DeepSeek first scored highest and spent least converting in both runs (10.1k and 9.7k credits, against 15.9k and 13.8k). It is now the default.", options: { bold: true } },
   ], { objectName: "modes argument", x: 6.5, y: 1.4, w: 2.9, h: 3.3, fontSize: 13.5, color: C.text1, valign: "top", lineSpacingMultiple: 1.15 });
   s.addNotes("GLM-5.3-Flash was meant to be the cheap first try, but its reasoning tokens cost more than DeepSeek's. Memory of past conversions made no measurable difference over 8 sites. The whole four-mode evaluation cost about $2.70 in SIE credits.");
 }
