@@ -31,7 +31,7 @@ Full numbers: [eval/results.md](eval/results.md). Raw runs: `eval/out/`. Every n
 What this shows, honestly:
 - **Writing the conversion matters.** Naive conversions average 80% on the gate metric and fall apart on extraction (64% on order fields); written ones average 90–91%.
 - **The gate does its job.** Most sites land just under 95%, and Tailorcut leaves them alone rather than shipping a regression. Spam flips between pass and fail across modes at 91–93%, so that site sits right on the threshold.
-- **The cheap first model didn't pay off.** DeepSeek V4.1 Flash alone migrated more sites and spent fewer credits converting than GLM-5.3-Flash followed by DeepSeek, because GLM's reasoning tokens cost more. Memory made no measurable difference on 8 sites.
+- **The cheap first model didn't pay off.** DeepSeek V4.1 Flash alone migrated more sites and spent fewer credits converting than GLM-5.3-Flash followed by DeepSeek, because GLM's reasoning tokens cost more. Memory made no measurable difference on 8 sites. So DeepSeek V4.1 Flash is now the default first model (`rewrite.first_model` in `rules.yaml`); the table shows the runs from before the switch.
 - **SIE's gliner2 models were returning intermittent "internal error, retry" responses during the run.** The gate counts an error as a failure, and that cost the extraction sites.
 - **Demo fairness:** an earlier run capped the spam call at 5 and then 50 tokens. DeepSeek spends those on reasoning and replies with nothing, which made the before model look worse than it is. The demo now sets no cap, and the numbers above come from that run.
 
@@ -58,9 +58,9 @@ Tailorcut checks the SIE balance (`GET /v1/usage`) before every call site and st
 ```
 scan (ast) → classify (usage evidence) → samples (written for a known answer)
   → run the original function on every sample ("before", cached)
-  → convert: GLM-5.3-Flash writes a spec; Python checks it            ┐ tune half only
+  → convert: DeepSeek V4.1 Flash writes a spec; Python checks it       ┐ tune half only
   → gate the rewritten function in a throwaway copy of the repo       │
-  → on failure: DeepSeek V4.1 Flash agent with tools (run_gate, ...)  ┘
+  → on failure: DeepSeek agent with tools (run_gate, ...)              ┘
   → held-out half decides → PR bundle: rewrite + helper + evidence + regression test
 ```
 
@@ -68,10 +68,10 @@ scan (ast) → classify (usage evidence) → samples (written for a known answer
 2. **Classify** (`classify.py`). The kind comes from that usage evidence, not from the prompt wording: label, yes_no, extract, rank, embed, or generate (left alone).
 3. **Samples** (`samples.py`). Your own JSONL if you have one. Otherwise GLM-5.3-Flash writes inputs *for a given answer* ("8 tickets whose correct category is billing"), so every sample has a known answer and the before model is not graded on its own work. A seeded hash splits them into a tune half and a held-out half.
 4. **Before** (`shadow.py`, `_runner.py`). The app's real function runs on every sample in a subprocess, with credits metered from each SIE reply and outputs cached in SQLite.
-5. **Convert** (`convert.py`). GLM-5.3-Flash writes a spec: the expression that holds the input text, the options with one-line criteria (never named yes/no), the fields with formats, or the query and candidates. Python rejects specs that use names not in scope, give replies the code doesn't accept, or go over GLiNER2.5-Decide's 256-token limit on instructions and options.
+5. **Convert** (`convert.py`). DeepSeek V4.1 Flash writes a spec (`rewrite.first_model`; GLM-5.3-Flash was the default until the eval showed it cost more and migrated fewer sites): the expression that holds the input text, the options with one-line criteria (never named yes/no), the fields with formats, or the query and candidates. Python rejects specs that use names not in scope, give replies the code doesn't accept, or go over GLiNER2.5-Decide's 256-token limit on instructions and options.
 6. **Rewrite** (`rewrite.py`). Only the call expression changes. It becomes a call to `_tailorcut/sie_client.py`, which returns an object shaped like the SDK's reply, so the code that reads `resp.choices[0].message.content` keeps its parsing, checks and fallbacks.
 7. **Gate** (`shadow.py`). The rewritten function runs in a copy of the repo on the tune half. Outputs are compared after normalising case, whitespace, currency signs and date formats. A disagreement only counts against the specialist when it also misses the known answer. For two-way choices, the decision threshold is tuned on the tune half from the probabilities SIE returns.
-8. **Escalate** (`escalate.py`). If the first model's two attempts fail, DeepSeek V4.1 Flash gets the disagreements and tools: `read_call_site`, `run_gate`, `search_catalog`, `try_fallback_model`, `finish(lesson)`. It has three gate runs.
+8. **Escalate** (`escalate.py`). If the two first attempts fail, DeepSeek V4.1 Flash, now as an agent, gets the disagreements and tools: `read_call_site`, `run_gate`, `search_catalog`, `try_fallback_model`, `finish(lesson)`. It has three gate runs.
 9. **Decide.** The best conversion runs once on the held-out half, which nothing above has seen. It must clear the threshold for its kind (`rules.yaml`), and accuracy on known answers may drop at most 2 points.
 10. **Ship** (`pr.py`). The rewrite, the helper, `tailorcut/evidence/<site>.md`, and `tests/tailorcut/test_<site>_shadow.py` with the recorded held-out samples.
 11. **Remember** (`memory.py`). Every gated conversion and every lesson from the agent is kept. The next conversion of the same kind gets the most similar accepted ones as examples.

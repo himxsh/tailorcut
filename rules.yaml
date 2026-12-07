@@ -70,10 +70,11 @@ gate:
 samples:
   model: zai-org/GLM-5.3-Flash:relay
 
-# Rewrite step: everything on SIE. A cheap model tries first, a stronger one on retry.
-# Checked live on 7 Dec 2026 (PLAN.md §13).
+# Rewrite step: everything on SIE. DeepSeek writes the first specs and runs the escalation agent.
+# The eval (eval/results.md) found GLM-5.3-Flash first cost more and migrated fewer sites,
+# because its reasoning tokens are pricier. Checked live on 7 Dec 2026 (PLAN.md §13).
 rewrite:
-  first_model: zai-org/GLM-5.3-Flash:relay           # 131k window, tool calling, json_schema
+  first_model: deepseek-ai/DeepSeek-V4.1-Flash-1017        # 1M window, tool calling, json_schema
   first_attempts: 2
   escalation_model: deepseek-ai/DeepSeek-V4.1-Flash-1017   # 1M window, tool calling, json_schema
   escalation_attempts: 3

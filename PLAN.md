@@ -13,7 +13,7 @@
 | Role | Model on SIE |
 |---|---|
 | The "before" model the demo apps call | **DeepSeek V4.1 Flash** (763B params, 1M-token window), called through SIE's OpenAI-compatible endpoint |
-| Rewrite step, first try | **GLM-5.3-Flash** (131k window, tool calling; 5 credits for a short call) |
+| Rewrite step, first try | **DeepSeek V4.1 Flash** (was GLM-5.3-Flash; the eval showed DeepSeek alone migrated more sites for fewer credits) |
 | Rewrite step, escalation | **DeepSeek V4.1 Flash** |
 | Migration targets | GLiNER2.5-Decide, gliner2, Qwen3-Reranker-4B, Qwen3-Embedding-4B (fallback: DeBERTa-v3 zero-shot) |
 | Main quality evidence | **Accuracy against real labels** from public datasets, plus agreement with the "before" model |
@@ -148,10 +148,10 @@ The scan and the gate are **workflow** steps (Python, the same every time). The 
 - Hard constraints in `rules.yaml`: available on Serverless, the input fits the model's window, the language is supported.
 - Output: a first-choice model and a fallback (e.g. Decide → `deberta-v3-large-zeroshot` for labels).
 
-### Stage 4: Rewrite (GLM-5.3-Flash first, then DeepSeek V4.1 Flash)
+### Stage 4: Rewrite (DeepSeek V4.1 Flash: spec first, then a tool-using agent)
 - **Conversion:** prompt → Decide `criteria`, or gliner2 field `description`s, or reranker instruction. This is the real intelligence: writing one-line criteria for each label from the prompt plus examples of each label from the samples.
 - **Rule learned in the live checks:** never give Decide options literally named `yes` / `no`. It got obvious spam wrong that way, and even scored a genuine invoice message as more spam-like. With descriptive names (`spam` / `not_spam`) it got all 4 test messages right. Yes/no questions are rewritten as two named categories, and the code maps them back to a bool.
-- **First try:** `zai-org/GLM-5.3-Flash:relay` on SIE, with `response_format` json_schema. It outputs the conversion as structured JSON, and Python renders the code change from templates.
+- **First try:** `deepseek-ai/DeepSeek-V4.1-Flash-1017` on SIE (GLM-5.3-Flash at first; switched after the eval showed DeepSeek alone migrated more sites for fewer credits), with `response_format` json_schema. It outputs the conversion as structured JSON, and Python renders the code change from templates.
 - **Escalate** to `deepseek-ai/DeepSeek-V4.1-Flash-1017` when the gate fails. It gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_tailorcut/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
 - Budgets: 2 first-try attempts, 3 escalation attempts. Then give up and record why.
 
