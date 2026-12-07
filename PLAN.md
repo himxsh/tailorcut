@@ -6,6 +6,22 @@
 
 ---
 
+## 0. Update, 7 Dec 2026: everything runs on SIE
+
+We have an SIE key but no OpenAI or Anthropic key, so **Tailorcut runs entirely on SIE**. Pitch line: *no frontier API key anywhere; the agent and the models it migrates to both run on SIE.* What changed (details in §13):
+
+| Role | Was | Now |
+|---|---|---|
+| The "before" model in the demo apps | GPT-5 via OpenAI | **DeepSeek V4.1 Flash** on SIE (763B params, 1M-token window), called with the OpenAI SDK pointed at SIE |
+| Rewrite step, first try | Qwen3.8-27B (8k window) | **GLM-5.3-Flash** on SIE (131k window, tool calling; 5 credits for a short call) |
+| Rewrite step, escalation | Claude Sonnet / Opus | **DeepSeek V4.1 Flash** on SIE |
+| Main quality evidence | Agreement with GPT | **Accuracy against real labels** from public datasets, plus agreement with the "before" model |
+| "What this would cost on GPT" | Measured | **Estimated** from token counts × public list prices, labelled as an estimate |
+
+Claude stays an optional extra if the hackathon hands out credits. Below, "Claude" in older sections means "the escalation model".
+
+---
+
 ## 1. The problem
 
 Most production LLM calls aren't open-ended reasoning. They're:
@@ -133,12 +149,12 @@ The scan and the gate are **workflow** steps (Python, the same every time). The 
 - Hard constraints in `rules.yaml`: available on Serverless, the input fits the model's window, the language is supported.
 - Output: a first-choice model and a fallback (e.g. Decide → `deberta-v3-large-zeroshot` for labels).
 
-### Stage 4: Rewrite (small model first, then Claude)
+### Stage 4: Rewrite (GLM-5.3-Flash first, then DeepSeek V4.1 Flash)
 - **Conversion:** prompt → Decide `criteria`, or gliner2 field `description`s, or reranker instruction. This is the real intelligence: writing one-line criteria for each label from the prompt plus examples of each label from the samples.
-- **First try:** `Qwen/Qwen3.8-27B-FP8` on SIE with `response_format` json_schema (strict). It outputs the conversion as structured JSON, and Python renders the code change from templates.
-  - The 8k-token window is tight, so send only the call site, its usage slice and the conversion schema.
-- **Escalate to Claude** (`claude-sonnet-5-5`, with `claude-opus-5-5` for repeat failures) when the gate fails. Claude gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_tailorcut/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
-- Budgets: 2 small-model attempts, 3 Claude attempts. Then give up and record why.
+- **Rule learned on day 1:** never give Decide options literally named `yes` / `no`. It got obvious spam wrong that way, and even scored a genuine invoice message as more spam-like. With descriptive names (`spam` / `not_spam`) it got all 4 test messages right. Yes/no questions are rewritten as two named categories, and the code maps them back to a bool.
+- **First try:** `zai-org/GLM-5.3-Flash:relay` on SIE, with `response_format` json_schema. It outputs the conversion as structured JSON, and Python renders the code change from templates.
+- **Escalate** to `deepseek-ai/DeepSeek-V4.1-Flash-1017` when the gate fails. It gets a tool loop: `read_file`, `write_file` (only inside the call-site file and `_tailorcut/`), `run_tests`, `run_shadow_eval`, `search_catalog`. It sees **which samples disagreed** and can refine the criteria or field descriptions, or switch to the fallback model.
+- Budgets: 2 first-try attempts, 3 escalation attempts. Then give up and record why.
 
 ### Stage 5: Shadow-eval gate (Python decides)
 For each call site:
@@ -306,11 +322,23 @@ Solo: days 1–2 demo app + label path end to end, days 3–4 extract and yes/no
 
 ---
 
-## 13. Check on day 1 (not yet verified)
+## 13. Day-1 checks (done 7 Dec 2026, one live call per model on SIE Serverless)
 
-- [ ] SIE Serverless `GET /v1/models`: availability, `capabilities.tools`, `capabilities.grammar`, context windows for every model above
-- [ ] GLM-5.3-Flash on Serverless (listed with a price in the catalog; the cookbook got "unavailable" on 8 Nov)
-- [ ] Exact Decide `choice` / predicate response shape (write `top_choice` against it)
-- [ ] `encode` response shape and vector dimensions for Qwen3-Embedding-4B
-- [ ] US-region API key (EU keys can't run inference yet, per the FAQ)
-- [ ] Free-credit amount on signup, and per-key rate limits for generation
+- [x] Key works; `GET https://api.superlinked.com/v1/models` lists 55 models.
+- [x] Chat models with tool calling, all returned a correct `read_file` tool call:
+
+  | Model | Window | Structured output | First call | Credits (≈300-token prompt) |
+  |---|---|---|---|---|
+  | `zai-org/GLM-5.3-Flash:relay` | 131k | json_schema | 1.3 s | 5 |
+  | `deepseek-ai/DeepSeek-V4.1-Flash-1017` | 1M | json_schema | 1.6 s | 16 |
+  | `Qwen/Qwen3.8-27B-FP8` | 8k | json_schema, regex | 1.0 s | 16 |
+  | `Qwen/Qwen3.8-27B-FP8:h100-256k-batch-no-spec` | 256k | json_schema, regex | **118 s (cold start)** | 78 |
+
+  GLM-5.3-Flash now works on Serverless; the cookbook got "unavailable" on 8 Nov.
+- [x] **Decide** (`extract` + `output_schema`) answers `data.<name> = {"type": "choice", "choice", "probabilities": {...}, "confidence"}`. 2 credits for a short ticket. Allowed question types: `choice`, `score`, and one listed as `noul`. **There is no `predicate` type**, so yes/no becomes a `choice` (see the rule in Stage 4).
+- [x] **gliner2** with an object `output_schema` → `data = {"order_id": "A-1001", ...}`. 1 credit. Values come back as written in the text ("30 Nov 2026", "$49.99"), so the gate must normalise dates and amounts before comparing.
+- [x] **Reranker** `score` → `scores: [{item_id, score, rank}]`, sorted. 1 credit for 3 pairs. Ranked "Reset your password" first for "I can't log in" (0.77 vs < 0.001).
+- [x] **Embedding** `encode` → a list of `{"dense": <2560-dim vector>, ...}`.
+- [x] **Fallback classifier** `MoritzLaurer/deberta-v3-large-zeroshot-v2.0` (`extract` with `labels=`) works and got the spam test right.
+- [ ] Per-key rate limits for generation (check the console before batch runs).
+- [ ] Credit balance after day 1 (the whole set of checks used well under 1,000 credits, i.e. under $0.01).

@@ -1,5 +1,3 @@
-# What Tailorcut should decide for each call site, written down before running it.
-# Keyed by "<file>::<function>" relative to the app's root. The eval compares against these.
 
 helpdesk_app:
   helpdesk/triage.py::triage_ticket:
