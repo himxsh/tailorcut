@@ -23,23 +23,28 @@ def one(source: str):
 
 # ---------------------------------------------------------------- demo app vs expectations
 
-EXPECTED = yaml.safe_load((ROOT / "eval" / "expected.yaml").read_text())["helpdesk_app"]
+ALL_EXPECTED = yaml.safe_load((ROOT / "eval" / "expected.yaml").read_text())
+CASES = sorted((app, key) for app, sites in ALL_EXPECTED.items() for key in sites)
 
 
 @pytest.fixture(scope="module")
-def helpdesk_results():
-    sites, errors = scan_path(ROOT / "demo_apps" / "helpdesk_app", PATTERNS)
-    assert errors == []
-    return {f"{s.file}::{s.function}": classify(s, RULES) for s in sites}
+def demo_results():
+    results = {}
+    for app in ALL_EXPECTED:
+        sites, errors = scan_path(ROOT / "demo_apps" / app, PATTERNS)
+        assert errors == []
+        results[app] = {f"{s.file}::{s.function}": classify(s, RULES) for s in sites}
+    return results
 
 
-def test_helpdesk_finds_every_call_site_and_nothing_else(helpdesk_results):
-    assert set(helpdesk_results) == set(EXPECTED)
+@pytest.mark.parametrize("app", sorted(ALL_EXPECTED))
+def test_demo_finds_every_call_site_and_nothing_else(demo_results, app):
+    assert set(demo_results[app]) == set(ALL_EXPECTED[app])
 
 
-@pytest.mark.parametrize("key", sorted(EXPECTED))
-def test_helpdesk_kind_matches_expectation(helpdesk_results, key):
-    got, want = helpdesk_results[key], EXPECTED[key]
+@pytest.mark.parametrize("app,key", CASES)
+def test_demo_kind_matches_expectation(demo_results, app, key):
+    got, want = demo_results[app][key], ALL_EXPECTED[app][key]
     assert got.kind == want["kind"], got.reasons
     if "labels" in want:
         assert set(got.labels) == set(want["labels"])

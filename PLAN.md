@@ -266,37 +266,39 @@ tailorcut/
 
 ## 9. Build order
 
-The whole thing is built in one pass, in this order. Each step builds on the ones above it and ends with tests that run offline (stand-in SIE replies) plus, where it calls models, one live run on SIE. No step is "done" until its done-when line holds.
+Built in one pass. Each step has offline tests (stand-in SIE replies) and, where it calls models, was run live on SIE.
 
-### ✅ Already built
-| # | Step | Files | Done when |
+### ✅ Built
+| # | Step | Files | As built |
 |---|---|---|---|
-| 1 | Project setup | `pyproject.toml`, `rules.yaml`, `.env.example`, `.gitignore` | `uv sync` works; `.env` is git-ignored |
-| 2 | Scanner | `src/tailorcut/scan.py` | Finds OpenAI/Anthropic chat, responses and embeddings calls; follows the reply through the function (text ops, comparisons against literal sets and module constants, `json.loads` + keys, list use, `.embedding`, returns) |
-| 3 | Classifier | `src/tailorcut/classify.py` | label / yes_no / extract / rank / embed / generate from usage evidence; prompt-only hints never reach the migrate threshold |
-| 4 | `tailorcut scan` CLI | `src/tailorcut/cli.py` | Table + `.tailorcut/scan.json`; all 6 helpdesk sites classified as written in `eval/expected.yaml` |
-| 5 | Live SIE checks | PLAN.md §13 | One real call per model; response shapes and limits recorded |
+| 1 | Project setup | `pyproject.toml`, `rules.yaml`, `.env.example`, `.gitignore` | `uv sync`; `.env` git-ignored |
+| 2 | Scanner | `src/tailorcut/scan.py` | OpenAI/Anthropic chat, responses and embeddings calls; follows the reply through the function; records the call's exact source span, the function's parameters and span |
+| 3 | Classifier | `src/tailorcut/classify.py` | label / yes_no / extract / rank / embed / generate from usage evidence |
+| 4 | `tailorcut scan` | `src/tailorcut/cli.py` | Table + `.tailorcut/scan.json`; both demo apps match `eval/expected.yaml` |
+| 5 | Live SIE checks | §13 | One real call per model |
+| 6 | SIE client layer | `src/tailorcut/sie.py` | OpenAI-compatible client on SIE + `SIEClient`; credits from every reply into a ledger per purpose (samples, before, convert, escalate, after); **budget guard**: reads the balance from `GET /v1/usage` before each site and stage and stops under `budget.stop_below_usd` |
+| 7 | Demo app on SIE | `demo_apps/helpdesk_app/` | DeepSeek V4.1 Flash through SIE; spam moved to the OpenAI SDK; embeddings via SIE's `/v1/embeddings` (bge-m3) |
+| 8 | Second demo app | `demo_apps/invoice_app/` | expense label, overdue-reminder yes/no (true/false), invoice fields with a json_schema, a hard two-text fraud-risk label, a generate site |
+| 9 | Samples | `src/tailorcut/samples.py`, `eval/datasets.yaml` | User JSONL first; otherwise synthetic, labelled by construction by GLM-5.3-Flash (not the before model), spread evenly over the answers, deduplicated, topped up when batches fail; public datasets opt-in |
+| 10 | "Before" runner | `src/tailorcut/shadow.py`, `src/tailorcut/_runner.py` | Calls the app's real function in a subprocess; meters credits by wrapping the OpenAI SDK; a hosted model name is replayed on DeepSeek on SIE; SQLite cache keyed by site + function source + sample |
+| 11 | Catalog | `src/tailorcut/catalog.py` | Curated model families per kind, checked against the live `/v1/models` list (cached a day); free-text search for the agent. (Embedding + reranking the catalog was dropped: the families the helper can drive are few and known.) |
+| 12 | Conversion | `src/tailorcut/convert.py` | GLM-5.3-Flash writes a strict-json_schema spec; Python checks expressions and names in scope, banned yes/no option names, replies the code accepts, and **Decide's 256-token limit on instructions + options** (found live) |
+| 13 | Gate | `src/tailorcut/shadow.py` | Runs the rewritten function in a throwaway repo copy; seeded tune/held-out split; normalised comparison (case, whitespace, currency, dates); disagreements forgiven only where the specialist matched the known answer; yes/no threshold tuned offline on the tune half from SIE's probabilities |
+| 14 | Escalation | `src/tailorcut/escalate.py` | DeepSeek V4.1 Flash tool loop: `read_call_site`, `run_gate` (tune half), `search_catalog`, `try_fallback_model`, `finish(lesson)`; 2 first-model + 3 escalation attempts |
+| 15 | Rewrite | `src/tailorcut/rewrite.py`, `src/tailorcut/templates/sie_client.py` | Replaces only the call expression (exact `ast` span, rest of file untouched, re-parsed) with a helper that returns the SDK's reply shape, so downstream parsing, checks and fallbacks keep working. Helper: Decide (or zero-shot fallbacks), gliner2 with formats, reranker; dev cache via `TAILORCUT_SIE_CACHE` |
+| 16 | Evidence + test | `src/tailorcut/pr.py` | `tailorcut/evidence/<site>.md` and `tests/tailorcut/test_<site>_shadow.py` + recorded held-out samples |
+| 17 | PRs | `src/tailorcut/pr.py` | Dry run by default (`.tailorcut/prs/<site>/` with patch, title, body, files); `--apply`; `--open-prs` = git worktree + branch + commit + push + `gh pr create` per site |
+| 18 | Memory | `src/tailorcut/memory.py` | JSONL of gated conversions and agent lessons; recall by word overlap (free); same site excluded |
+| 19 | `run` / `report` | `src/tailorcut/cli.py`, `src/tailorcut/report.py` | One command end to end; terminal table + static HTML |
+| 20 | Evaluation | `eval/run_eval.py` → `eval/results.md` | full vs naive vs escalation-only vs no-memory on both demo apps, same samples |
+| 22 | Self-check and docs | `selfcheck.py`, `README.md` | `uv run python selfcheck.py [--offline]` |
 
-### ⏳ To build
-| # | Step | Files | What it does | Done when |
-|---|---|---|---|---|
-| 6 | SIE client layer | `src/tailorcut/sie.py` | One `SIEClient` + one OpenAI-compatible client pointed at SIE; cold-start retries; reads `credits_debited` from every reply and adds them up per call site; JSON-safe results | Every later step calls models only through this; a run prints total credits and $ |
-| 7 | Demo app on SIE | `demo_apps/helpdesk_app/helpdesk/llm.py`, `spam.py` | The app's "before" calls go to DeepSeek V4.1 Flash on SIE. `spam.py` moves from the Anthropic SDK to the OpenAI SDK pointed at SIE (the Anthropic SDK can't reach SIE); scanner tests keep covering Anthropic calls via snippets | `helpdesk` runs live with only `SIE_API_KEY`; offline tests still pass |
-| 8 | Second demo app | `demo_apps/invoice_app/` | Invoice text → fields (extract), vendor category (label), anomaly note (generate, left alone) | Scanned correctly; added to `eval/expected.yaml` |
-| 9 | Sample sets | `src/tailorcut/samples.py`, `eval/datasets/` | Loads samples per call site: `--samples file.jsonl` → a public dataset matched to the task (support tickets with categories, SMS spam, receipts with fields, an FAQ/retrieval set) → synthetic inputs from DeepSeek, marked synthetic. Splits each set 50/50 into tune / held-out with a fixed seed | Each helpdesk site has 100–200 samples with real labels where the dataset has them |
-| 10 | "Before" runner | `src/tailorcut/shadow.py` | Runs the original prompt on the "before" model (the app's own call, or a replay of the prompt on DeepSeek V4.1 Flash for repos written against other providers) and caches outputs in SQLite keyed by site + sample | Re-runs hit the cache; credits for the before pass are recorded |
-| 11 | Catalog matching | `src/tailorcut/catalog.py` | Embeds the SIE model catalog (from `GET /v1/models` + `rules.yaml` notes) with Qwen3-Embedding-4B; ranks candidates for a call site with Qwen3-Reranker-4B; applies hard limits (on Serverless, fits the window) | Picks Decide / gliner2 / reranker / embedder for the 5 migratable helpdesk sites, and a fallback for each |
-| 12 | Conversion | `src/tailorcut/convert.py` | GLM-5.3-Flash turns the old prompt + labelled examples into the new model's request: Decide `criteria` (one line per label; descriptive option names, never yes/no), gliner2 field descriptions, reranker query instruction. Output is strict json_schema | Produces a valid conversion for every migratable demo site |
-| 13 | Gate | `src/tailorcut/shadow.py` | Runs the converted call on all samples; tunes any threshold on the tune half only; scores the held-out half: label/yes-no agreement and accuracy, per-field normalised match (dates, amounts, case, whitespace), overlap@5 and nDCG@5, recall@10; checks `rules.yaml` gates | Pass/fail with numbers per site; a failing site lists the samples it got wrong |
-| 14 | Escalation loop | `src/tailorcut/escalate.py` | When the gate fails: DeepSeek V4.1 Flash gets the failures and tools (`read_call_site`, `run_gate`, `search_catalog`, `try_fallback_model`) and refines the conversion. 2 first-model attempts, then 3 escalation attempts, then give up with the reason | The spam site recovers from a bad first conversion in a test; a hopeless site is left alone with a clear reason |
-| 15 | Code rewrite | `src/tailorcut/rewrite.py`, `templates/` | libcst transforms per kind: replace the call, keep the variable the rest of the function uses, keep the return type (label string, bool, dict of fields, list of ids, list of vectors); adds `_tailorcut/sie_client.py` once per repo | Rewritten demo app passes its own tests with SIE replies faked |
-| 16 | Evidence + regression test | `src/tailorcut/pr.py`, `templates/` | Writes `tailorcut/evidence/<site>.md` (gate numbers, wrong cases, credits and latency before/after, estimated saving vs hosted list prices) and `tests/tailorcut/test_<site>_shadow.py` (recorded samples, asserts agreement ≥ threshold) | Both files generated for every migrated site |
-| 17 | Branches and PRs | `src/tailorcut/pr.py` | One branch + PR per migrated site via `gh`; PR body = the evidence file; `--dry-run` writes everything locally without pushing | Dry run on the demo apps produces the full set; live run opens PRs on a fork |
-| 18 | Memory | `src/tailorcut/memory.py` | Stores accepted and rejected conversions with their embeddings; `convert.py` pulls the nearest accepted ones as examples | Second pass over a similar site needs fewer attempts (measured) |
-| 19 | `tailorcut run` / `report` | `src/tailorcut/cli.py`, `eval/report.py` | `run` = scan → match → convert → gate → escalate → rewrite → evidence → PR. `report` = static HTML scoreboard + evidence pages | One command migrates a repo end to end |
-| 20 | Evaluation | `eval/run_eval.py` | Runs Tailorcut + the naive-swap baseline + escalation-model-only + no-memory on both demo apps and 1–2 real repos; compares decisions with `eval/expected.yaml` | `results.jsonl` + the scoreboard with every metric in §6 |
-| 21 | Real repos | `eval/repos.yaml` | 1–2 open-source repos that use an LLM for classification or extraction, found with GitHub code search, migrated on our forks | Evidence + PRs on the forks |
-| 22 | Self-check and docs | `selfcheck.py`, `README.md` | Offline end-to-end check with stand-in replies; README with results, how to run, related work, honest failure analysis | `uv run selfcheck.py` and `uv run pytest` green |
+### ⏳ Waiting for a go-ahead
+| # | Step | Why it waits |
+|---|---|---|
+| 21 | Real repos | Needs forking/cloning someone else's code and opening PRs on the forks: approve which repos first |
+| – | Public datasets | `fetch_hf_rows` downloads data; `eval/datasets.yaml` lists what would be used |
+| – | Embedding sites | Reported, not rewritten: switching embedders means re-indexing stored vectors |
 
 If something has to be cut: embeddings first (re-indexing is fiddly), then real-repo PRs (demo apps only), then memory. **Never cut the gate or the cost numbers.**
 

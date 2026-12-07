@@ -27,5 +27,5 @@ build-backend = "hatchling.build"
 packages = ["src/tailorcut"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "demo_apps/helpdesk_app/tests"]
-pythonpath = ["demo_apps/helpdesk_app"]
+testpaths = ["tests", "demo_apps/helpdesk_app/tests", "demo_apps/invoice_app/tests"]
+pythonpath = ["demo_apps/helpdesk_app", "demo_apps/invoice_app"]

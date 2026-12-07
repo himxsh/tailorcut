@@ -1,4 +1,9 @@
-"""tailorcut scan <path>: list a codebase's LLM call sites and what each could move to."""
+"""Tailorcut: move a codebase's simple LLM calls to specialist models on SIE, behind a measured gate.
+
+  tailorcut scan <path>      list LLM call sites and what each could move to (offline)
+  tailorcut run <path>       scan, convert, gate and package one PR per call site that passes
+  tailorcut report <path>    summarise the last run (terminal + static HTML)
+"""
 
 from __future__ import annotations
 
@@ -60,6 +65,80 @@ def cmd_scan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_run(args: argparse.Namespace) -> int:
+    import time
+
+    from tailorcut import pipeline, pr, sie
+    from tailorcut.memory import Memory
+
+    rules = load_rules(args.rules)
+    root = Path(args.path).resolve()
+    workdir = Path(args.workdir).resolve() if args.workdir else root / ".tailorcut"
+    sites, errors = scan_path(root, rules["call_patterns"])
+    if args.site:
+        sites = [s for s in sites if args.site in s.id]
+    floor = float(rules.get("budget", {}).get("stop_below_usd", 10))
+    try:
+        start_balance = sie.check_budget(floor)
+    except sie.BudgetExceeded as exc:
+        print(exc, file=sys.stderr)
+        return 3
+    memory = Memory(Path(args.memory) if args.memory else None, enabled=not args.no_memory)
+    opts = pipeline.Options(n_samples=args.samples or rules["gate"]["samples_per_site"], mode=args.mode,
+                            concurrency=args.concurrency)
+    console = Console(stderr=True)
+    console.print(f"Tailorcut run on {root}: {len(sites)} call sites, mode {args.mode}, {opts.n_samples} samples "
+                  f"per site, SIE balance ${start_balance['usd']:.2f}")
+    runs, stopped = [], None
+    started = time.time()
+    for site in sites:
+        try:
+            run = pipeline.run_site(root, site, classify(site, rules), rules, opts, memory, workdir)
+        except sie.BudgetExceeded as exc:
+            stopped = str(exc)
+            console.print(f"[red]{exc}[/red]")
+            break
+        d = run.to_dict()
+        if run.status == "migrated":
+            slug = __import__("tailorcut.samples", fromlist=["slug"]).slug(site)
+            d["files"] = pr.write_bundle(root, d, rules, workdir / "prs" / slug)
+            if args.apply:
+                d["files"]["applied"] = pr.apply_files(root, d, rules)
+            if args.open_prs:
+                d["files"]["pr_url"] = pr.open_pr(root, d, rules)
+                console.print(f"  opened {d['files']['pr_url']}")
+        runs.append(d)
+    end_balance = sie.balance()
+    report = {"root": str(root), "mode": args.mode, "samples_per_site": opts.n_samples, "time": time.time(),
+              "seconds": round(time.time() - started, 1), "errors": errors, "sites": runs, "stopped": stopped,
+              "ledger": sie.LEDGER.to_dict(), "balance_usd": {"start": start_balance["usd"], "end": end_balance["usd"]}}
+    out = Path(args.out) if args.out else workdir / f"run-{args.mode}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    (workdir / "run.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    from tailorcut.report import print_summary, write_html
+
+    print_summary(report, Console())
+    html = write_html(report, workdir / "report")
+    Console().print(f"Saved {out} and {html}")
+    return 0 if not stopped else 3
+
+
+def cmd_report(args: argparse.Namespace) -> int:
+    from tailorcut.report import print_summary, write_html
+
+    root = Path(args.path).resolve()
+    path = Path(args.run) if args.run else root / ".tailorcut" / "run.json"
+    if not path.exists():
+        print(f"no run found at {path}: run `tailorcut run {args.path}` first", file=sys.stderr)
+        return 2
+    report = json.loads(path.read_text(encoding="utf-8"))
+    print_summary(report, Console())
+    html = write_html(report, path.parent / "report")
+    Console().print(f"HTML report: {html}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tailorcut", description=__doc__)
     parser.add_argument("--rules", help="path to rules.yaml (default: ./rules.yaml, then the repo's)")
@@ -68,6 +147,26 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("path", help="a project directory or a single .py file")
     scan.add_argument("--out", help="where to write the JSON report (default: <path>/.tailorcut/scan.json)")
     scan.set_defaults(func=cmd_scan)
+
+    run = sub.add_parser("run", help="convert, gate and package a PR for every call site that passes")
+    run.add_argument("path")
+    run.add_argument("--samples", type=int, help="samples per call site (default: rules.yaml gate.samples_per_site)")
+    run.add_argument("--mode", choices=["full", "naive", "escalation_only"], default="full",
+                     help="full (default); naive and escalation_only are evaluation baselines")
+    run.add_argument("--site", help="only call sites whose id contains this text")
+    run.add_argument("--apply", action="store_true", help="also write the migrated files into the working tree")
+    run.add_argument("--open-prs", action="store_true", help="push a branch and open a pull request per site (git + gh)")
+    run.add_argument("--no-memory", action="store_true", help="do not read or write conversion memory")
+    run.add_argument("--memory", help="memory file (default: ~/.tailorcut/memory.jsonl)")
+    run.add_argument("--workdir", help="where samples, caches and PR bundles go (default: <path>/.tailorcut)")
+    run.add_argument("--concurrency", type=int, default=8)
+    run.add_argument("--out", help="run report path (default: <workdir>/run-<mode>.json)")
+    run.set_defaults(func=cmd_run)
+
+    rep = sub.add_parser("report", help="summarise the last run")
+    rep.add_argument("path")
+    rep.add_argument("--run", help="a run JSON file (default: <path>/.tailorcut/run.json)")
+    rep.set_defaults(func=cmd_report)
     args = parser.parse_args(argv)
     return args.func(args)
 

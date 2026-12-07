@@ -4,9 +4,9 @@ from helpdesk import llm
 
 
 def is_spam(message: str) -> bool:
-    resp = llm.anthropic_client().messages.create(
-        model=llm.CLAUDE_MODEL,
-        max_tokens=5,
+    resp = llm.openai_client().chat.completions.create(
+        model=llm.MODEL,
+        max_tokens=50,
         messages=[
             {
                 "role": "user",
@@ -14,5 +14,5 @@ def is_spam(message: str) -> bool:
             }
         ],
     )
-    answer = resp.content[0].text.strip().lower()
+    answer = resp.choices[0].message.content.strip().lower()
     return answer.startswith("yes")

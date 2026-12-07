@@ -14,3 +14,17 @@ helpdesk_app:
     kind: embed
   helpdesk/replies.py::draft_reply:
     kind: generate
+invoice_app:
+  invoices/expenses.py::categorize_expense:
+    kind: label
+    labels: [software, travel, office_supplies, meals, utilities]
+  invoices/inbox.py::is_payment_reminder:
+    kind: yes_no
+  invoices/parse.py::parse_invoice:
+    kind: extract
+    fields: [invoice_number, vendor, total, due_date]
+  invoices/risk.py::fraud_risk:
+    kind: label
+    labels: [low, medium, high]
+  invoices/disputes.py::draft_dispute:
+    kind: generate

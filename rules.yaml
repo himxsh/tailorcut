@@ -61,6 +61,14 @@ gate:
   rank_overlap_at_5: 0.80
   embed_recall_at_10: 0.90
   max_accuracy_drop_vs_before: 0.02   # where real labels exist
+  # A disagreement where the specialist gives the known right answer and the before model does not
+  # is not counted against the specialist. Raw agreement is still reported next to it.
+  forgive_correct_disagreements: true
+
+# Synthetic samples: written for a known answer ("8 tickets whose category is billing") by a model
+# that is not the before model, so the before model is not graded on its own work.
+samples:
+  model: zai-org/GLM-5.3-Flash:relay
 
 # Rewrite step: everything on SIE. A cheap model tries first, a stronger one on retry.
 # Checked live on 7 Dec 2026 (PLAN.md §13).
@@ -76,6 +84,11 @@ before_model: deepseek-ai/DeepSeek-V4.1-Flash-1017
 
 sie:
   base_url: https://api.superlinked.com/v1   # OpenAI-compatible endpoint for chat models
+
+# Tailorcut checks the live SIE balance (GET /v1/usage) before each call site and stage,
+# and stops when it falls below this.
+budget:
+  stop_below_usd: 10
 
 prices:
   sie_credit_usd: 0.00001

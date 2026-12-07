@@ -1,45 +1,71 @@
 # Tailorcut
 
-**An agent that moves your app's frontier-LLM calls onto small specialist models, and proves each move.**
+**An agent that moves your app's big-model LLM calls onto small specialist models, and proves each move.**
 
 Built for [Infer-a-thon with Superlinked](https://luma.com/f7ef30j2), Track 2: Agentic Engineering.
 
-Most LLM calls in production aren't open-ended reasoning. They pick a label, pull fields out of text, answer yes or no, rank results, or embed. Tailorcut finds those calls in your code, rewrites them to run on small open models served by [SIE](https://superlinked.com/docs) (GLiNER2.5-Decide, gliner2, Qwen3-Reranker, Qwen3-Embedding), and opens one pull request per call site with:
+Most LLM calls in production aren't open-ended reasoning. They pick a label, pull fields out of text, answer yes or no, or rank results. Tailorcut finds those calls in your code, rewrites each one to run on a small model served by [SIE](https://superlinked.com/docs) (GLiNER2.5-Decide, gliner2, Qwen3-Reranker), and packages one pull request per call site with:
 
-- **evidence:** agreement with the old model on held-out inputs, accuracy against real labels where available, and cost and latency before and after
-- **a regression test** that keeps the swap honest after merge
+- **evidence:** agreement with the old model on held-out inputs, accuracy on inputs with known answers, and credits and latency before and after
+- **a regression test** that replays recorded inputs on SIE and fails if the swap drifts
 
-If it can't prove a swap, it leaves the code alone and explains why.
+If it can't prove a swap, it leaves the code alone and says why.
 
 **Everything runs on SIE:** the agent's own reasoning (GLM-5.3-Flash, DeepSeek V4.1 Flash), the models it migrates to, and the "before" model in the demo apps. The only key you need is an SIE key.
 
-## Status
-
-Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build order.
-
-| Piece | State |
-|---|---|
-| Call-site scanner (`scan.py`): finds OpenAI / Anthropic calls and follows how the reply is used | ✅ working, offline |
-| Classifier (`classify.py`): label / yes_no / extract / rank / embed / generate, from usage evidence | ✅ working, offline |
-| Demo app (`demo_apps/helpdesk_app`): one call site of each kind | ✅ with tests |
-| Live checks of every SIE model used (PLAN.md §13) | ✅ done |
-| SIE model matching, rewrite, shadow-eval gate, PRs | ⏳ next |
+<!-- RESULTS -->
 
 ## Try it
 
 ```bash
 uv sync
-uv run tailorcut scan demo_apps/helpdesk_app
-uv run pytest
+cp .env.example .env          # add your SIE key (US region)
+uv run python selfcheck.py    # rules, scanner, tests, key, balance, models: a few credits
+uv run tailorcut scan demo_apps/helpdesk_app            # offline: call sites and what each could become
+uv run tailorcut run demo_apps/helpdesk_app --samples 40 # live: convert, gate, package PRs
+uv run tailorcut report demo_apps/helpdesk_app          # table + .tailorcut/report/index.html
 ```
 
-`scan` prints a table of call sites with their kind, the SIE model each could move to, and the evidence, and writes `.tailorcut/scan.json`. Copy `.env.example` to `.env` and add your SIE key (US region) for the steps that call models.
+`run` writes everything under `<app>/.tailorcut/`: generated samples, caches, `run.json`, the HTML report, and a PR bundle per migrated site in `prs/<site>/` (`patch.diff`, `title.txt`, `body.md`, and the files). Nothing in the app changes unless you pass `--apply` (write the files into the working tree) or `--open-prs` (one branch, commit and `gh pr create` per site).
 
-## How it works (short)
+Tailorcut checks the SIE balance (`GET /v1/usage`) before every call site and stage, and stops when it falls under `budget.stop_below_usd` in `rules.yaml` ($10 by default).
+
+## How it works
 
 ```
-scan (AST) → classify call site (rules + Decide) → match an SIE model (embed + rerank over the catalog)
-          → rewrite (GLM-5.3-Flash first, DeepSeek V4.1 Flash on retry) → shadow-eval gate (Python decides) → PR + evidence
+scan (ast) → classify (usage evidence) → samples (written for a known answer)
+  → run the original function on every sample ("before", cached)
+  → convert: GLM-5.3-Flash writes a spec; Python checks it            ┐ tune half only
+  → gate the rewritten function in a throwaway copy of the repo       │
+  → on failure: DeepSeek V4.1 Flash agent with tools (run_gate, ...)  ┘
+  → held-out half decides → PR bundle: rewrite + helper + evidence + regression test
+```
+
+1. **Scan** (`scan.py`). Finds OpenAI and Anthropic chat, responses and embeddings calls with `ast`, then follows the reply through the function: is it compared to a set of labels, parsed as JSON and indexed by key, iterated as a list, checked with `startswith("yes")`?
+2. **Classify** (`classify.py`). The kind comes from that usage evidence, not from the prompt wording: label, yes_no, extract, rank, embed, or generate (left alone).
+3. **Samples** (`samples.py`). Your own JSONL if you have one. Otherwise GLM-5.3-Flash writes inputs *for a given answer* ("8 tickets whose correct category is billing"), so every sample has a known answer and the before model is not graded on its own work. A seeded hash splits them into a tune half and a held-out half.
+4. **Before** (`shadow.py`, `_runner.py`). The app's real function runs on every sample in a subprocess, with credits metered from each SIE reply and outputs cached in SQLite.
+5. **Convert** (`convert.py`). GLM-5.3-Flash writes a spec: the expression that holds the input text, the options with one-line criteria (never named yes/no), the fields with formats, or the query and candidates. Python rejects specs that use names not in scope, give replies the code doesn't accept, or go over GLiNER2.5-Decide's 256-token limit on instructions and options.
+6. **Rewrite** (`rewrite.py`). Only the call expression changes. It becomes a call to `_tailorcut/sie_client.py`, which returns an object shaped like the SDK's reply, so the code that reads `resp.choices[0].message.content` keeps its parsing, checks and fallbacks.
+7. **Gate** (`shadow.py`). The rewritten function runs in a copy of the repo on the tune half. Outputs are compared after normalising case, whitespace, currency signs and date formats. A disagreement only counts against the specialist when it also misses the known answer. For two-way choices, the decision threshold is tuned on the tune half from the probabilities SIE returns.
+8. **Escalate** (`escalate.py`). If the first model's two attempts fail, DeepSeek V4.1 Flash gets the disagreements and tools: `read_call_site`, `run_gate`, `search_catalog`, `try_fallback_model`, `finish(lesson)`. It has three gate runs.
+9. **Decide.** The best conversion runs once on the held-out half, which nothing above has seen. It must clear the threshold for its kind (`rules.yaml`), and accuracy on known answers may drop at most 2 points.
+10. **Ship** (`pr.py`). The rewrite, the helper, `tailorcut/evidence/<site>.md`, and `tests/tailorcut/test_<site>_shadow.py` with the recorded held-out samples.
+11. **Remember** (`memory.py`). Every gated conversion and every lesson from the agent is kept. The next conversion of the same kind gets the most similar accepted ones as examples.
+
+Embedding call sites are found and reported, not rewritten: switching embedding models means re-indexing every stored vector.
+
+## Layout
+
+```
+rules.yaml                 models, thresholds, attempts, budget: every knob in one place
+src/tailorcut/             scan, classify, samples, shadow (+_runner), convert, escalate, rewrite,
+                           catalog, memory, pr, report, sie, cli; templates/sie_client.py
+demo_apps/helpdesk_app     one call site of each kind (support desk)
+demo_apps/invoice_app      accounts payable, including a hard two-text label
+eval/                      expected.yaml, run_eval.py, results.md, out/ (raw runs), datasets.yaml
+tests/                     offline tests: scanner, classifier, rewrite, gate, tuning, runner, PR files, memory
+selfcheck.py               uv run python selfcheck.py [--offline]
 ```
 
 ## Related work
@@ -47,3 +73,5 @@ scan (AST) → classify call site (rules + Decide) → match an SIE model (embed
 - Runtime routers (e.g. Darwin Router, Superlinked × Qwen hackathon winner; Martian; NotDiamond) choose a model per request. Tailorcut changes the code once, and only where it can prove the change.
 - Superlinked's [OpenAI → SIE](https://superlinked.com/docs/migrate/openai) and [OpenAI Decisions → SIE](https://superlinked.com/docs/migrate/openai-decisions) migration guides: Tailorcut automates them.
 - [SPELL](https://arxiv.org/pdf/2602.01107): LLM-written API migration scripts, checked by tests.
+
+See [PLAN.md](PLAN.md) for the full design and what was built.

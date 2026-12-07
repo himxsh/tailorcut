@@ -29,32 +29,11 @@ class FakeOpenAI:
         )
 
 
-class FakeAnthropic:
-    def __init__(self, replies=()):
-        self.replies = list(replies)
-        self.requests = []
-        self.messages = SimpleNamespace(create=self._create)
-
-    def _create(self, **kwargs):
-        self.requests.append(kwargs)
-        return SimpleNamespace(content=[SimpleNamespace(text=self.replies.pop(0))])
-
-
 @pytest.fixture
 def fake_openai(monkeypatch):
     def install(*canned, embedding_dim=3):
         fake = FakeOpenAI(canned, embedding_dim)
         monkeypatch.setattr(llm, "openai_client", lambda: fake)
-        return fake
-
-    return install
-
-
-@pytest.fixture
-def fake_anthropic(monkeypatch):
-    def install(*canned):
-        fake = FakeAnthropic(canned)
-        monkeypatch.setattr(llm, "anthropic_client", lambda: fake)
         return fake
 
     return install
@@ -70,8 +49,8 @@ def test_triage_falls_back_on_unknown_label(fake_openai):
     assert triage.triage_ticket("Where is my refund?") == triage.FALLBACK
 
 
-def test_spam_yes_and_no(fake_anthropic):
-    fake_anthropic("Yes.", "no")
+def test_spam_yes_and_no(fake_openai):
+    fake_openai("Yes.", "no")
     assert spam.is_spam("WIN A FREE CRUISE") is True
     assert spam.is_spam("My invoice is wrong") is False
 

@@ -1,12 +1,15 @@
-"""SDK clients, created on first use so tests can swap in fakes."""
+"""The chat client, created on first use so tests can swap in a fake.
+
+The app talks to DeepSeek V4.1 Flash through SIE's OpenAI-compatible endpoint: the "before"
+model that Tailorcut migrates call sites away from.
+"""
 
 import os
 
-MODEL = os.environ.get("HELPDESK_MODEL", "gpt-5-mini")
-CLAUDE_MODEL = os.environ.get("HELPDESK_CLAUDE_MODEL", "claude-haiku-5-5")
+MODEL = os.environ.get("HELPDESK_MODEL", "deepseek-ai/DeepSeek-V4.1-Flash-1017")
+EMBEDDING_MODEL = os.environ.get("HELPDESK_EMBEDDING_MODEL", "BAAI/bge-m3")
 
 _openai = None
-_anthropic = None
 
 
 def openai_client():
@@ -14,14 +17,9 @@ def openai_client():
     if _openai is None:
         from openai import OpenAI
 
-        _openai = OpenAI()
+        _openai = OpenAI(
+            api_key=os.environ["SIE_API_KEY"].strip(),
+            base_url=os.environ.get("SIE_BASE_URL") or "https://api.superlinked.com/v1",
+            max_retries=4,
+        )
     return _openai
-
-
-def anthropic_client():
-    global _anthropic
-    if _anthropic is None:
-        from anthropic import Anthropic
-
-        _anthropic = Anthropic()
-    return _anthropic

@@ -14,7 +14,8 @@ import ast
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-SKIP_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", "site-packages", ".tox", "build", "dist"}
+SKIP_DIRS = {".venv", "venv", "node_modules", ".git", "__pycache__", "site-packages", ".tox", "build", "dist",
+             ".tailorcut", "_tailorcut"}
 TEXT_OPS = {"strip", "lower", "upper", "casefold", "lstrip", "rstrip", "title"}
 PREFIX_OPS = {"startswith", "endswith"}
 
@@ -48,6 +49,11 @@ class CallSite:
     response_format: str | None  # json_object | json_schema | None
     schema_fields: list[str]
     usage: Usage
+    col: int = 0  # UTF-8 byte offsets of the call expression on its first and last line (from ast)
+    end_col: int = 0
+    params: list[str] = field(default_factory=list)  # the enclosing function's parameter names
+    func_line: int = 0  # the enclosing function's first and last line, decorators included
+    func_end_line: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -326,6 +332,15 @@ def _response_format(call: ast.Call) -> tuple[str | None, list[str]]:
     return kind_name, fields
 
 
+def _params(func: ast.AST | None) -> list[str]:
+    if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return []
+    a = func.args
+    names = [p.arg for p in [*a.posonlyargs, *a.args, *a.kwonlyargs]]
+    names += [p.arg for p in (a.vararg, a.kwarg) if p is not None]
+    return names
+
+
 def scan_source(source: str, rel_path: str, patterns: dict[str, list[str]]) -> list[CallSite]:
     tree = ast.parse(source)
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
@@ -373,6 +388,11 @@ def scan_source(source: str, rel_path: str, patterns: dict[str, list[str]]) -> l
                 response_format=rf_kind,
                 schema_fields=rf_fields,
                 usage=usage,
+                col=call.col_offset,
+                end_col=call.end_col_offset or 0,
+                params=_params(func),
+                func_line=min([func.lineno, *(d.lineno for d in func.decorator_list)]) if func else 0,
+                func_end_line=(func.end_lineno or func.lineno) if func else 0,
             )
         )
     return sorted(sites, key=lambda s: s.line)

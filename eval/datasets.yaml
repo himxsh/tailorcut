@@ -1,0 +1,17 @@
+# Public datasets with real labels, for the samples of a call site (opt-in: they are downloaded
+# from the Hugging Face datasets-server API by tailorcut.samples.fetch_hf_rows, so only use them
+# on purpose). Each entry maps dataset columns to the function's arguments and to `gold`.
+# Rows are written to <app>/.tailorcut/samples/<site>.jsonl, which Tailorcut then uses instead of
+# synthetic samples.
+
+helpdesk_app:
+  helpdesk/spam.py::is_spam:
+    dataset: ucirvine/sms_spam
+    config: plain_text
+    split: train
+    args: {message: sms}
+    gold: {column: label, map: {0: false, 1: true}}
+
+invoice_app:
+  invoices/expenses.py::categorize_expense:
+    note: no public dataset matches these five categories; synthetic samples only

@@ -6,7 +6,7 @@ from helpdesk import llm
 
 
 def embed_texts(texts: list[str]) -> list[list[float]]:
-    resp = llm.openai_client().embeddings.create(model="text-embedding-3-small", input=texts)
+    resp = llm.openai_client().embeddings.create(model=llm.EMBEDDING_MODEL, input=texts)
     return [item.embedding for item in resp.data]
 
 
