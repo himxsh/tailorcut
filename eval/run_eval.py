@@ -78,12 +78,18 @@ def summarise(mode_results: dict) -> dict:
         before = sum(r["credits_before"] or 0 for r in migrated)
         after = sum(r["credits_after"] or 0 for r in migrated)
         ledger = {}
-        for report in apps.values():
-            for k, v in report["ledger"]["credits"].items():
-                ledger[k] = ledger.get(k, 0) + v
+        for report in apps.values():  # per-site credits: the process-wide ledger spans every mode
+            for site in report["sites"]:
+                for k, v in (site.get("credits") or {}).items():
+                    ledger[k] = ledger.get(k, 0) + v
+        acc = [(r["acc_before"], r["acc_after"]) for r in gated if r["acc_before"] is not None]
         out[mode] = {
             "convertible": len(gated), "migrated": len(migrated),
             "mean_agreement_migrated": (sum(r["agreement"] for r in migrated) / len(migrated)) if migrated else None,
+            "mean_gate_metric": (sum((r["adjusted"] if r["adjusted"] is not None else r["agreement"]) for r in gated)
+                                 / len(gated)) if gated else None,
+            "mean_acc_before": (sum(a for a, _ in acc) / len(acc)) if acc else None,
+            "mean_acc_after": (sum(b for _, b in acc) / len(acc)) if acc else None,
             "saving": (1 - after / before) if before else None,
             "attempts_per_site": (sum(r["attempts"] for r in gated) / len(gated)) if gated else None,
             "conversion_credits": ledger.get("convert", 0) + ledger.get("escalate", 0),
@@ -101,12 +107,14 @@ def write_markdown(cls_scores: dict, summary: dict, samples: int) -> Path:
              f"{cls_scores['correct']}/{cls_scores['sites']} call sites found and given the expected kind."]
     lines += [f"- {m}" for m in cls_scores["misses"]]
     lines += ["", "## Migration, against baselines", "",
-              "| Mode | Sites gated | Migrated | Mean held-out agreement (migrated) | Credits saved on migrated calls "
-              "| Attempts per site | Credits spent converting |", "|---|---|---|---|---|---|---|"]
+              "| Mode | Sites gated | Migrated | Gate metric, mean over gated sites | Accuracy on known answers, "
+              "before → after (mean) | Credits saved on migrated calls | Attempts per site | Credits spent converting |",
+              "|---|---|---|---|---|---|---|---|"]
     for mode, s in summary.items():
         aps = "–" if s["attempts_per_site"] is None else f"{s['attempts_per_site']:.1f}"
-        lines.append(f"| {mode} | {s['convertible']} | {s['migrated']} | {pct(s['mean_agreement_migrated'])} | "
-                     f"{pct(s['saving'])} | {aps} | {s['conversion_credits']:,.0f} |")
+        lines.append(f"| {mode} | {s['convertible']} | {s['migrated']} | {pct(s['mean_gate_metric'])} | "
+                     f"{pct(s['mean_acc_before'])} → {pct(s['mean_acc_after'])} | {pct(s['saving'])} | {aps} | "
+                     f"{s['conversion_credits']:,.0f} |")
     lines += ["", "## Per call site", ""]
     modes = list(summary)
     lines.append("| Call site | Kind | " + " | ".join(modes) + " |")
@@ -125,6 +133,9 @@ def write_markdown(cls_scores: dict, summary: dict, samples: int) -> Path:
                 cells.append(r["status"])
         kind = next(summary[m]["per_site"][key]["kind"] for m in modes if key in summary[m]["per_site"])
         lines.append(f"| `{key}` | {kind} | " + " | ".join(cells) + " |")
+    lines += ["", "Cells: result, raw held-out agreement with the original, and accuracy on known answers before → after.",
+              "The gate uses agreement where a disagreement counts only if the specialist also missed the known answer, "
+              "and allows at most a 2-point accuracy drop (rules.yaml)."]
     path = ROOT / "eval" / "results.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -134,7 +145,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--samples", type=int, default=None)
     parser.add_argument("--modes", default="full,naive,escalation_only,no_memory")
+    parser.add_argument("--summarise-only", action="store_true", help="rebuild results.md from eval/out, no SIE calls")
     args = parser.parse_args()
+    if args.summarise_only:
+        rules = load_rules()
+        mode_results = {m: {app: json.loads((OUT / f"{app}-{m}.json").read_text()) for app in APPS
+                            if (OUT / f"{app}-{m}.json").exists()} for m in args.modes.split(",")}
+        summary = summarise(mode_results)
+        (OUT / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+        print(write_markdown(classification_scores(rules), summary, args.samples or rules["gate"]["samples_per_site"]))
+        return 0
     rules = load_rules()
     samples = args.samples or rules["gate"]["samples_per_site"]
     cls_scores = classification_scores(rules)

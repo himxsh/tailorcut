@@ -6,7 +6,6 @@ from helpdesk import llm
 def is_spam(message: str) -> bool:
     resp = llm.openai_client().chat.completions.create(
         model=llm.MODEL,
-        max_tokens=50,
         messages=[
             {
                 "role": "user",

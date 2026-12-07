@@ -13,7 +13,30 @@ If it can't prove a swap, it leaves the code alone and says why.
 
 **Everything runs on SIE:** the agent's own reasoning (GLM-5.3-Flash, DeepSeek V4.1 Flash), the models it migrates to, and the "before" model in the demo apps. The only key you need is an SIE key.
 
-<!-- RESULTS -->
+## Results (both demo apps, 160 samples per call site, live on SIE)
+
+Full numbers: [eval/results.md](eval/results.md). Raw runs: `eval/out/`. Every number is on the held-out half.
+
+- **Finding call sites:** 11/11 found and given the right kind. Three were correctly left alone: two open-ended generations and one embedding.
+- **Migrated:** up to 3 of 8 gated call sites, depending on mode. The FAQ ranker moves in every mode: credits per call fall from about 60 to 3 (95% less), with no loss of accuracy on known answers. Spam detection moves to GLiNER2.5-Decide at 93% agreement (48–71% fewer credits). Invoice parsing moved to gliner2 once, at 97% agreement and 90% fewer credits.
+- **Rejected, with the reason:** ticket triage and expense categories land at 90–93% when the gate needs 95%. The overdue-reminder check stays within 1–5 points of the gate. The two-text fraud-risk judgement scores 57–71%, and it was put there to fail. Nothing that missed the gate was changed.
+
+| Mode | Migrated (of 8) | Gate metric (mean) | Accuracy on known answers, before → after | Credits spent converting |
+|---|---|---|---|---|
+| full: GLM-5.3-Flash first, DeepSeek agent on failure, memory | 1 | 90.0% | 94.1% → 88.9% | 15,869 |
+| naive: option names copied from the code | 2 | 80.1% | 94.1% → 79.5% | 0 |
+| escalation-only: DeepSeek does every attempt | 3 | 91.3% | 94.1% → 89.6% | 10,053 |
+| no memory | 1 | 90.4% | 94.1% → 90.6% | 14,412 |
+
+What this shows, honestly:
+- **Writing the conversion matters.** Naive conversions average 80% on the gate metric and fall apart on extraction (64% on order fields); written ones average 90–91%.
+- **The gate does its job.** Most sites land just under 95%, and Tailorcut leaves them alone rather than shipping a regression. Spam flips between pass and fail across modes at 91–93%, so that site sits right on the threshold.
+- **The cheap first model didn't pay off.** DeepSeek V4.1 Flash alone migrated more sites and spent fewer credits converting than GLM-5.3-Flash followed by DeepSeek, because GLM's reasoning tokens cost more. Memory made no measurable difference on 8 sites.
+- **SIE's gliner2 models were returning intermittent "internal error, retry" responses during the run.** The gate counts an error as a failure, and that cost the extraction sites.
+- **Demo fairness:** an earlier run capped the spam call at 5 and then 50 tokens. DeepSeek spends those on reasoning and replies with nothing, which made the before model look worse than it is. The demo now sets no cap, and the numbers above come from that run.
+
+The whole evaluation (four modes, both apps) cost about $2.70 in SIE credits.
+
 
 ## Try it
 
