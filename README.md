@@ -15,7 +15,7 @@ If it can't prove a swap, it leaves the code alone and explains why.
 
 ## Status
 
-Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build schedule.
+Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build order.
 
 | Piece | State |
 |---|---|

@@ -22,8 +22,8 @@ kinds:
     target_model: fastino/GLiNER2.5-Decide
     fallback_model: MoritzLaurer/deberta-v3-large-zeroshot-v2.0
     sie_call: extract
-    # Decide has no predicate type, and options literally named yes/no did badly in the day-1
-    # test. Rewrite as a choice between two descriptive names (e.g. spam / not_spam).
+    # Decide has no predicate type, and options literally named yes/no did badly in the live
+    # check. Rewrite as a choice between two descriptive names (e.g. spam / not_spam).
     never_name_options: ["yes", "no", "true", "false"]
   extract:
     description: pulls named fields out of a text
