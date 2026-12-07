@@ -1,12 +1,13 @@
 """Evaluate Tailorcut on the demo apps against three baselines, and write eval/results.md.
 
-  uv run python eval/run_eval.py [--samples 160] [--modes full,naive,escalation_only,no_memory]
+  uv run python eval/run_eval.py [--samples 160] [--modes full,glm_first,naive,no_memory]
 
 - Classification: scanner + classifier vs eval/expected.yaml (offline, free).
 - Migration, per mode, on the same samples (they are cached per app, so every mode sees the same inputs):
   full             first model converts with memory, escalation agent fixes failures
   naive            option names copied from the code, no descriptions, no tuning, no agent
-  escalation_only  the escalation model does every attempt (no cheap first model)
+  glm_first        full, but GLM-5.3-Flash writes the first specs (the default before the first eval)
+  escalation_only  the escalation model does every attempt (same as full now that both are DeepSeek)
   no_memory        full, but memory is neither read nor written
 The "full" mode starts from an empty memory file, so later sites can learn from earlier ones.
 Stops if the SIE balance falls under rules.yaml budget.stop_below_usd.
@@ -18,6 +19,8 @@ import argparse
 import json
 import sys
 from pathlib import Path
+
+import tempfile
 
 import yaml
 
@@ -52,16 +55,29 @@ def classification_scores(rules: dict) -> dict:
     return {"sites": total, "correct": right, "misses": misses}
 
 
+def glm_rules() -> str:
+    """rules.yaml with GLM-5.3-Flash as the first conversion model."""
+    rules = load_rules()
+    rules["rewrite"]["first_model"] = "zai-org/GLM-5.3-Flash:relay"
+    path = Path(tempfile.mkdtemp()) / "rules.yaml"
+    path.write_text(yaml.safe_dump(rules), encoding="utf-8")
+    return str(path)
+
+
 def run_mode(mode: str, samples: int) -> dict:
     OUT.mkdir(parents=True, exist_ok=True)
     memory = OUT / "memory.jsonl"
-    if mode == "full" and memory.exists():
-        memory.unlink()
+    for name in {"full": "memory.jsonl", "glm_first": "memory-glm_first.jsonl"}.get(mode, "").split():
+        (OUT / name).unlink(missing_ok=True)
     results = {}
     for app in APPS:
         argv = ["run", str(ROOT / "demo_apps" / app), "--samples", str(samples),
                 "--mode", "full" if mode == "no_memory" else mode, "--out", str(OUT / f"{app}-{mode}.json")]
         argv += ["--no-memory"] if mode == "no_memory" else ["--memory", str(memory)]
+        if mode == "glm_first":  # full, with its own fresh memory and GLM writing the first specs
+            argv[argv.index("--mode") + 1] = "full"
+            argv[argv.index("--memory") + 1] = str(OUT / "memory-glm_first.jsonl")
+            argv = ["--rules", glm_rules()] + argv
         code = cli.main(argv)
         results[app] = json.loads((OUT / f"{app}-{mode}.json").read_text())
         if code == 3:
@@ -144,7 +160,7 @@ def write_markdown(cls_scores: dict, summary: dict, samples: int) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--samples", type=int, default=None)
-    parser.add_argument("--modes", default="full,naive,escalation_only,no_memory")
+    parser.add_argument("--modes", default="full,glm_first,naive,no_memory")
     parser.add_argument("--summarise-only", action="store_true", help="rebuild results.md from eval/out, no SIE calls")
     args = parser.parse_args()
     if args.summarise_only:
