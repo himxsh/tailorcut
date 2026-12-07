@@ -8,3 +8,6 @@ runs/
 
 # Local docs: deck, diagrams (not part of the repo)
 docs/
+script.md
+plan.md
+.DS_Store
