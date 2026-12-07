@@ -6,19 +6,18 @@
 
 ---
 
-## 0. Update, 7 Dec 2026: everything runs on SIE
+## 0. Everything runs on SIE
 
-We have an SIE key but no OpenAI or Anthropic key, so **Tailorcut runs entirely on SIE**. Pitch line: *no frontier API key anywhere; the agent and the models it migrates to both run on SIE.* What changed (details in §13):
+**Tailorcut runs entirely on SIE.** The agent, the models it migrates to, and the "before" model in the demo apps are all served by SIE Serverless; no other model provider is used. Pitch line: *the agent and the models it migrates to both run on SIE.* Every model below was checked with a live call (§13).
 
-| Role | Was | Now |
-|---|---|---|
-| The "before" model in the demo apps | GPT-5 via OpenAI | **DeepSeek V4.1 Flash** on SIE (763B params, 1M-token window), called with the OpenAI SDK pointed at SIE |
-| Rewrite step, first try | Qwen3.8-27B (8k window) | **GLM-5.3-Flash** on SIE (131k window, tool calling; 5 credits for a short call) |
-| Rewrite step, escalation | Claude Sonnet / Opus | **DeepSeek V4.1 Flash** on SIE |
-| Main quality evidence | Agreement with GPT | **Accuracy against real labels** from public datasets, plus agreement with the "before" model |
-| "What this would cost on GPT" | Measured | **Estimated** from token counts × public list prices, labelled as an estimate |
-
-Claude stays an optional extra if the hackathon hands out credits. Below, "Claude" in older sections means "the escalation model".
+| Role | Model on SIE |
+|---|---|
+| The "before" model the demo apps call | **DeepSeek V4.1 Flash** (763B params, 1M-token window), called through SIE's OpenAI-compatible endpoint |
+| Rewrite step, first try | **GLM-5.3-Flash** (131k window, tool calling; 5 credits for a short call) |
+| Rewrite step, escalation | **DeepSeek V4.1 Flash** |
+| Migration targets | GLiNER2.5-Decide, gliner2, Qwen3-Reranker-4B, Qwen3-Embedding-4B (fallback: DeBERTa-v3 zero-shot) |
+| Main quality evidence | **Accuracy against real labels** from public datasets, plus agreement with the "before" model |
+| "What this costs on a hosted frontier model" | **Estimated** from token counts × public list prices, labelled as an estimate |
 
 ---
 
@@ -52,7 +51,7 @@ Superlinked's own site says it: *"Most AI tasks no longer need a frontier model.
 **The two work together:** Tailorcut removes what can be removed. The call sites that really need open-ended generation are the ones a runtime router should handle. Say this in the pitch.
 
 ### vs. the cookbook's `route_coding_tasks_to_open_models_first`
-That recipe routes *coding tasks* to cheaper models. Tailorcut migrates *the app's own inference calls*. It builds on the same ideas: `rules.yaml`, Python as the judge, a Claude-only baseline for comparison.
+That recipe routes *coding tasks* to cheaper models. Tailorcut migrates *the app's own inference calls*. It builds on the same ideas: `rules.yaml`, Python as the judge, a big-model-only baseline for comparison.
 
 ### Prior art checked (Dec 2026)
 No tool found that rewrites an app's LLM call sites to specialist models behind a shadow-evaluation gate. Nearby work:
@@ -112,7 +111,7 @@ category = top_choice(reply["data"]["category"])
 ```
 <call site file>                          ← the rewritten call
 app/_tailorcut/sie_client.py              ← shared client with cold-start retries (added once per repo)
-tests/tailorcut/test_<site>_shadow.py     ← regression test: samples + recorded frontier outputs,
+tests/tailorcut/test_<site>_shadow.py     ← regression test: samples + recorded "before" outputs,
                                             asserts agreement ≥ threshold
 tailorcut/evidence/<site>.md              ← agreement, disagreements, cost and latency before/after
 ```
@@ -124,7 +123,7 @@ tailorcut/evidence/<site>.md              ← agreement, disagreements, cost and
 ```
 repo ──► [1 Scan] ──► [2 Classify] ──► [3 Match model] ──► [4 Rewrite] ──► [5 Shadow eval gate] ──► PR + evidence
          AST          GLiNER2.5-        Qwen3-Embedding     small model        Python decides          │
-         patterns     Decide            + Reranker over     first, Claude      (no LLM judge)          ▼
+         patterns     Decide            + Reranker over     first, DeepSeek    (no LLM judge)          ▼
                       (+ rules)         the SIE catalog     on retry           ◄── retry/escalate   [6 Memory]
 ```
 
@@ -159,11 +158,11 @@ The scan and the gate are **workflow** steps (Python, the same every time). The 
 ### Stage 5: Shadow-eval gate (Python decides)
 For each call site:
 1. **Samples:** see §5. 100–200 per site, split into a **tune** half and a **held-out** half.
-2. **Frontier outputs:** run the original call once on all samples and cache them. This is the baseline; it costs real tokens, so it's capped.
+2. **"Before" outputs:** run the original prompt once on all samples and cache them. In the demo apps that is the app's own call to DeepSeek V4.1 Flash on SIE. For real repos written against OpenAI or Anthropic, Tailorcut replays the same prompt on DeepSeek V4.1 Flash on SIE as the stand-in, and says so in the evidence file. Capped per site to keep costs down.
 3. **SIE outputs:** run the rewritten call.
 4. **Accept only if all of these hold:**
    - agreement on the held-out half ≥ the threshold for that kind of call (`rules.yaml`: label 95%, extraction field match 90%, yes/no 95%, rank overlap@5 0.8, embed recall@10 0.9)
-   - where real labels exist: SIE accuracy ≥ frontier accuracy − 2 points (**we also report when SIE beats the frontier model**)
+   - where real labels exist: specialist accuracy ≥ "before" accuracy − 2 points (**we also report when the specialist beats the big model**)
    - the repo's existing tests still pass
    - the rewritten code type-checks and doesn't change the call site's return type
 5. Thresholds (e.g. a yes/no probability cut-off) are tuned **only on the tune half**. No leakage.
@@ -182,9 +181,9 @@ In order of preference:
    - extraction: SROIE / CORD receipts
    - yes/no: SMS Spam Collection
    - rank: BEIR / MS MARCO subsets
-3. **Synthetic inputs generated by Claude** from the prompt. Always labelled **synthetic** in the evidence file and never used alone for the headline numbers.
+3. **Synthetic inputs generated by DeepSeek V4.1 Flash on SIE** from the prompt. Always labelled **synthetic** in the evidence file and never used alone for the headline numbers.
 
-Public datasets come with **real labels**, so we can show the case judges care about: *"the frontier model was right 91% of the time; Decide was right 90%; they agreed 94%; it costs 1/40th as much."*
+Public datasets come with **real labels**, so we can show the case judges care about: *"the big model was right 91% of the time; Decide was right 90%; they agreed 94%; it costs 1/40th as much."*
 
 ---
 
@@ -194,22 +193,22 @@ Public datasets come with **real labels**, so we can show the case judges care a
 - **Two demo apps we build** (realistic, small, with tests):
   - `helpdesk-app`: ticket triage (label), spam filter (yes/no), FAQ search (rank + embed), reply drafting (generate; **should be left alone**)
   - `invoice-app`: field extraction from invoice text (extract), vendor categorisation (label), anomaly note (generate; left alone)
-- **1–2 real open-source repos** that call OpenAI for classification or extraction (find candidates on day 1 with GitHub code search). Results on real code count for a lot with judges.
+- **1–2 real open-source repos** that call an LLM for classification or extraction (find candidates with GitHub code search). Their prompts are replayed on DeepSeek V4.1 Flash on SIE as the "before" model. Results on real code count for a lot with judges.
 
 ### Metrics
 | Metric | Definition |
 |---|---|
 | **Correct decisions** | Of all call sites: migrated-and-passed, plus correctly left alone. Compared with labels we write down **before** running |
-| Agreement / accuracy | Per migrated site, on held-out samples, compared with the frontier model and with real labels |
-| **Cost reduction** | Frontier $/1k calls vs SIE $/1k calls, per site and for the whole app |
+| Agreement / accuracy | Per migrated site, on held-out samples, compared with the "before" model and with real labels |
+| **Cost reduction** | "Before" model $/1k calls vs specialist model $/1k calls on SIE, per site and for the whole app; plus the estimated saving against hosted frontier list prices |
 | Latency | p50/p95 before vs after |
-| Agent cost | What Tailorcut spent per migration (SIE credits + Claude tokens) |
-| Escalation rate | % of conversions done by the small model vs needing Claude |
+| Agent cost | What Tailorcut spent per migration, in SIE credits |
+| Escalation rate | % of conversions done by GLM-5.3-Flash vs needing DeepSeek V4.1 Flash |
 | Wrong migrations | Sites migrated that our labels say shouldn't be (target: 0) |
 
 ### Baselines and comparisons
 1. **Naive swap:** replace the model name with Qwen3.8-27B on SIE and keep the chat prompt. Shows why converting to a specialist model matters (cost and accuracy).
-2. **Claude-only rewrite:** Claude does every conversion. Shows what routing the rewrite step to a small model saves.
+2. **Escalation-model-only rewrite:** DeepSeek V4.1 Flash does every conversion. Shows what trying the cheaper GLM-5.3-Flash first saves.
 3. **No memory:** shows memory reducing the attempts needed.
 
 Headline we want: *"On 2 apps (N call sites), Tailorcut migrated K with ≥95% agreement, left M alone correctly, and cut the apps' inference cost by X%. Every PR comes with its own regression test."*
@@ -232,11 +231,10 @@ UI: a CLI with rich tables, plus a static HTML report (evidence pages + scoreboa
 
 - Python 3.12, `uv`, laid out like the cookbook (`rules.yaml`, offline `selfcheck.py`, `runs/<timestamp>/` outputs)
 - `sie_sdk` (`SIEClient(api_key=..., base_url=...)`; `extract`, `score`, `encode`), with cold-start retries as in the cookbook's `sie_calls.py`
-- OpenAI-compatible client against SIE for `/v1/chat/completions` (Qwen3.8-27B, strict json_schema)
-- `anthropic` SDK for the escalation tool loop
+- The `openai` Python package pointed at SIE's OpenAI-compatible `/v1/chat/completions` (GLM-5.3-Flash and DeepSeek V4.1 Flash, json_schema output, tool calling). It's only the client library; every request goes to SIE.
 - `libcst` for code rewrites that keep formatting and comments (better than regenerating whole files); `ast` for scanning
 - `gh` CLI / PyGithub to open PRs; one branch per call site
-- SQLite + numpy for memory and cached frontier outputs
+- SQLite + numpy for memory and cached "before" outputs
 
 ```
 tailorcut/
@@ -245,11 +243,11 @@ tailorcut/
     scan.py                  # AST scan + usage analysis → CallSite
     classify.py              # rules + Decide → kind
     catalog.py               # SIE catalog index, embed + rerank match
-    convert.py               # prompt → criteria / fields / instruction (small model, then Claude)
+    convert.py               # prompt → criteria / fields / instruction (GLM-5.3-Flash, then DeepSeek)
     rewrite.py               # libcst code transforms per kind
     samples.py               # logs / dataset registry / synthetic
-    shadow.py                # frontier cache, SIE run, metrics, gate
-    escalate.py              # Claude tool loop
+    shadow.py                # "before" cache, specialist run, metrics, gate
+    escalate.py              # DeepSeek V4.1 Flash tool loop
     memory.py                # accepted / rejected conversions
     pr.py                    # branch, evidence md, regression test, PR
     cli.py                   # scan | run | report
@@ -276,7 +274,7 @@ tailorcut/
 | **2** | Scan + shadow eval for one kind (labels) | Hand-written Decide rewrite of `helpdesk-app` triage passes the gate end to end → **a working, measured product on day 2** |
 | **3** | Classify + catalog match + automated conversion for labels and yes/no | `tailorcut run` migrates the triage and spam sites without help |
 | **4** | Extraction + rank + embed (re-index script) | All 5 kinds on the demo apps; first scoreboard |
-| **5** | Claude escalation + memory + baselines | Failing sites retried by Claude; naive-swap and Claude-only baselines scored |
+| **5** | Escalation + memory + baselines | Failing sites retried by DeepSeek V4.1 Flash; naive-swap and escalation-model-only baselines scored |
 | **6** | Real repos + PR generation + evidence report | PRs opened on our forks of 1–2 real repos; HTML report |
 | **7** | Polish | README with results and related work, 3-min video, failure analysis, `selfcheck.py` green |
 
@@ -288,7 +286,7 @@ Fallback order if time runs short: drop embeddings (re-index is fiddly) → drop
 
 - **Scanner/rewriter:** `scan.py`, `classify.py`, `rewrite.py` (libcst), PR generation.
 - **SIE + evaluation:** catalog matching, `shadow.py`, samples and datasets, metrics, baselines.
-- **Agent:** `convert.py` prompts, Claude escalation loop, memory.
+- **Agent:** `convert.py` prompts, escalation tool loop, memory.
 - **Demo apps + product:** the two demo apps, HTML report, README, video, pitch.
 
 Solo: days 1–2 demo app + label path end to end, days 3–4 extract and yes/no, day 5 escalation, days 6–7 report and video. Skip rank and embed.
@@ -300,11 +298,11 @@ Solo: days 1–2 demo app + label path end to end, days 3–4 extract and yes/no
 | Risk | Mitigation |
 |---|---|
 | No realistic sample inputs | Public datasets with real labels; synthetic data clearly marked; `--samples` for logged inputs |
-| The frontier model itself is wrong, so "agreement" is a misleading target | Report accuracy on real labels next to agreement; highlight cases where SIE is right and GPT was wrong |
-| Qwen3.8-27B's 8k window on Serverless | Send only the call site + usage slice; strict json_schema output; Claude for larger contexts |
+| The "before" model itself is wrong, so "agreement" is a misleading target | Report accuracy on real labels next to agreement; highlight cases where the specialist model is right and the big model was wrong |
+| SIE models are weaker at rewriting code than the best hosted models, so more sites fail the gate | That's an honest result: those sites are left alone with the reason recorded; memory and better prompts raise the pass rate over the run |
 | Decide's probabilities need calibrating | Tune thresholds on the tune half, report on the held-out half |
 | Data-flow analysis of output usage is hard in general | Cover common patterns; anything ambiguous goes to `generate` (not migrated). False negatives are fine; false positives aren't |
-| Cost of frontier calls for baselines | Cap samples per site; cache frontier outputs; use cheaper frontier models in demo apps where realistic |
+| Cost of "before" calls for baselines | Cap samples per site; cache outputs; all on SIE credits, which are cheap (the day-1 checks cost under $0.01) |
 | SIE cold starts during the demo | Warm the models before demoing; recorded backup run |
 | Judges think "this is Darwin Router again" | First 30 seconds of the pitch: code migration vs runtime routing (§2) |
 

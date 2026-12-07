@@ -11,6 +11,8 @@ Most LLM calls in production aren't open-ended reasoning. They pick a label, pul
 
 If it can't prove a swap, it leaves the code alone and explains why.
 
+**Everything runs on SIE:** the agent's own reasoning (GLM-5.3-Flash, DeepSeek V4.1 Flash), the models it migrates to, and the "before" model in the demo apps. The only key you need is an SIE key.
+
 ## Status
 
 Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and build schedule.
@@ -20,7 +22,8 @@ Early build. See **[PLAN.md](PLAN.md)** for the full design, evaluation, and bui
 | Call-site scanner (`scan.py`): finds OpenAI / Anthropic calls and follows how the reply is used | ✅ working, offline |
 | Classifier (`classify.py`): label / yes_no / extract / rank / embed / generate, from usage evidence | ✅ working, offline |
 | Demo app (`demo_apps/helpdesk_app`): one call site of each kind | ✅ with tests |
-| SIE model matching, rewrite, shadow-eval gate, PRs | ⏳ next (needs API keys) |
+| Live checks of every SIE model used (PLAN.md §13) | ✅ done |
+| SIE model matching, rewrite, shadow-eval gate, PRs | ⏳ next |
 
 ## Try it
 
@@ -30,13 +33,13 @@ uv run tailorcut scan demo_apps/helpdesk_app
 uv run pytest
 ```
 
-`scan` prints a table of call sites with their kind, the SIE model each could move to, and the evidence, and writes `.tailorcut/scan.json`. Copy `.env.example` to `.env` and add keys for the steps that call models.
+`scan` prints a table of call sites with their kind, the SIE model each could move to, and the evidence, and writes `.tailorcut/scan.json`. Copy `.env.example` to `.env` and add your SIE key (US region) for the steps that call models.
 
 ## How it works (short)
 
 ```
 scan (AST) → classify call site (rules + Decide) → match an SIE model (embed + rerank over the catalog)
-          → rewrite (small model first, Claude on retry) → shadow-eval gate (Python decides) → PR + evidence
+          → rewrite (GLM-5.3-Flash first, DeepSeek V4.1 Flash on retry) → shadow-eval gate (Python decides) → PR + evidence
 ```
 
 ## Related work

@@ -60,18 +60,18 @@ gate:
   extract_field_match: 0.90
   rank_overlap_at_5: 0.80
   embed_recall_at_10: 0.90
-  max_accuracy_drop_vs_frontier: 0.02   # where real labels exist
+  max_accuracy_drop_vs_before: 0.02   # where real labels exist
 
 # Rewrite step: everything on SIE. A cheap model tries first, a stronger one on retry.
-# Checked live on 7 Dec 2026 (PLAN.md §13). Claude can be added here later as an optional level.
+# Checked live on 7 Dec 2026 (PLAN.md §13).
 rewrite:
   first_model: zai-org/GLM-5.3-Flash:relay           # 131k window, tool calling, json_schema
   first_attempts: 2
   escalation_model: deepseek-ai/DeepSeek-V4.1-Flash-1017   # 1M window, tool calling, json_schema
   escalation_attempts: 3
 
-# The "before" model the demo apps call: the largest chat model on SIE Serverless stands in
-# for a frontier model, since we have no OpenAI or Anthropic key.
+# The "before" model: the demo apps call it, and Tailorcut replays the original prompt of a
+# real repo's call site on it. The largest chat model on SIE Serverless stands in for a frontier model.
 before_model: deepseek-ai/DeepSeek-V4.1-Flash-1017
 
 sie:
