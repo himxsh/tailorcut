@@ -1,0 +1,26 @@
+{
+ "task": "review_positive",
+ "kind": "yes_no",
+ "classification": {
+  "site_id": "benchapp/review_positive.py::is_positive_review:5",
+  "kind": "yes_no",
+  "confidence": 0.9,
+  "target_model": "fastino/GLiNER2.5-Decide",
+  "labels": [
+   "yes"
+  ],
+  "fields": [],
+  "reasons": [
+   "reply text is returned (line 10)",
+   "reply is checked with .startswith('yes')",
+   "reply text is normalised with .lower(), .strip()"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1800,
+ "chunks": 5,
+ "chunk_size": 160,
+ "eval_size": 1000,
+ "dataset": "stanfordnlp/imdb"
+}

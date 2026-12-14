@@ -1,0 +1,7 @@
+04:00:29 start: kind extract, pool 1800, 5 chunks x 160, eval 1000
+04:29:02 naive on eval: agreement 0.654, acc 0.9146023468057366 -> 0.6763363754889179
+04:36:29 chunk 0: rejected, held-out 0.8245614035087719, eval 0.8089960886571056 (passed on eval: False)
+04:50:33 chunk 1: rejected, held-out 0.809375, eval 0.7998696219035202 (passed on eval: False)
+04:57:00 chunk 2: rejected, held-out 0.7897727272727273, eval 0.8138852672750978 (passed on eval: False)
+05:02:26 chunk 3: rejected, held-out 0.8422619047619048, eval 0.7988917861799217 (passed on eval: False)
+05:14:33 chunk 4: rejected, held-out 0.8506944444444444, eval 0.7959582790091264 (passed on eval: False)

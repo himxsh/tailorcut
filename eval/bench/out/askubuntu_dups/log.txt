@@ -1,0 +1,4 @@
+05:16:59 start: kind rank, pool 354, 2 chunks x 100, eval 154
+05:24:55 naive on eval: agreement 0.805, acc 0.5692307692307692 -> 0.4461538461538462
+05:31:15 chunk 0: rejected, held-out 0.8130434782608695, eval 0.8307692307692308 (passed on eval: False)
+05:38:08 chunk 1: rejected, held-out 0.8764705882352941, eval 0.8107692307692308 (passed on eval: False)

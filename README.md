@@ -46,18 +46,22 @@ One SIE key runs everything: the agent, the sample generator, the models the cal
 
 ```mermaid
 flowchart LR
-  A[Scan<br/>ast] --> B[Classify<br/>by reply usage] --> C[Samples<br/>known answers] --> D[Run original<br/>before outputs]
+  A[Scan llm calls<br/> using ast] --> B[Classify<br/>by reply usage] --> C[Samples<br/>known answers<br/>, using glm to create synthetic data or using public data] --> D[Run original<br/>before outputs]
   D --> E[Convert<br/>DeepSeek writes spec] --> F{Gate<br/>tune half}
   F -- fail --> G[Agent<br/>DeepSeek + tools] --> F
   F -- pass --> H{Held-out half}
   H -- pass --> I[PR bundle]
-  H -- fail --> J[Left alone,<br/>with reason]
+  H -- fail --> K{Cascade<br/>label, yes/no}
+  K -- pass --> I
+  K -- fail --> J[Left alone,<br/>with reason]
 ```
 
+- **Finds calls in any style.** OpenAI, Anthropic and LiteLLM SDK calls, LangChain chains (`prompt | llm | parser`, `llm.invoke`), raw HTTP posts to chat endpoints, and the callers of wrapper functions such as `ask(prompt)`, each classified by what that caller does with the reply. Raw HTTP and JSON-parser chains are reported but not rewritten yet.
 - **Classifies by usage, not wording.** It follows the reply through the function: compared to a set of labels, parsed as JSON and read by key, iterated as a list. That decides between label, yes/no, extract and rank. Generations and embeddings are left alone.
 - **Samples have known answers.** They're written *for* a given answer, or taken from your own data, so neither model grades its own work.
 - **Rewrites only the call.** The helper in `_tailorcut/sie_client.py` returns an SDK-shaped reply, so existing parsing and fallbacks keep working.
-- **Decides on data it never saw.** Conversion and threshold tuning use the tune half only. The held-out half must clear the kind's threshold (95% for labels and yes/no, 90% for extraction fields, 80% top-k overlap for ranking) and lose at most 2 points of accuracy. Python computes the scores, not a model.
+- **Decides on data it never saw.** Conversion and threshold tuning use the tune half only. The held-out half must clear the kind's threshold (95% for labels and yes/no, 90% for extraction fields, 80% top-k overlap for ranking) and lose at most 2 points of accuracy. It must also clear it with room to spare for the sample size: a 90% Wilson lower bound may sit at most 3 points under the threshold, so 100% on 10 rows is not a pass. Python computes the scores, not a model.
+- **Falls back to a cascade.** When a full swap fails on labels or yes/no, the specialist answers only the inputs it is sure about, and the original LLM call (kept in the code as `fallback=lambda: ...`) answers the rest. The confidence cutoff is picked on the tune half with a 2-point margin, and the held-out half must pass the same gate with the real cascade running.
 - **Escalates with tools.** When the first attempts fail, a DeepSeek V4.1 Flash agent gets the disagreements and tools (`run_gate`, `read_call_site`, `search_catalog`, `try_fallback_model`).
 
 | Kind | Moves to (on SIE) |
@@ -72,12 +76,23 @@ Every model, threshold and budget is set in [`rules.yaml`](rules.yaml).
 
 ## Results
 
-Two demo apps, 11 call sites, 160 samples per site. All scores are on the held-out half. Full tables: [`eval/results.md`](eval/results.md).
+Two demo apps, 11 call sites, 160 samples per site. All scores are on the held-out half. Full tables: `eval/run_eval.py --summarise-only` rebuilds `eval/results.md` from the raw runs in `eval/out/`.
 
 - **Detection:** 11/11 call sites found and correctly classified. Three were correctly left alone: two generations and one embedding.
 - **The FAQ ranker migrates in every mode**, with 96% fewer credits and no loss of accuracy.
 - **The gate holds.** Most other sites land at 90–93% against a 95% gate and are left alone. The fraud-risk check was designed to fail, and scores well below the gate in every mode.
-- **Real data is harder.** On 160 real SMS messages ([`eval/real_data.md`](eval/real_data.md)), the spam swap scored 87.4% against 94.5% on synthetic samples, and was rejected.
+- **Real data is harder.** On 160 real SMS messages (local notes in `eval/real_data.md`), the spam swap scored 87.4% against 94.5% on synthetic samples, and was rejected.
+
+**Larger validation** (local notes in `eval/VALIDATION_RESULTS.md`): 15 tasks on public Hugging Face datasets, 66 gate decisions, each re-checked on a pool of up to 1,000 unseen rows. The gate's call held up in 58 of 66, with 2 false accepts and 4 false rejects, and 5 chunks passed. Full swaps rarely reach 95% agreement. Letting the specialist answer only its confident cases would cover 55–91% of traffic on 6 of 11 classification tasks. In 68 public repos, only 6% of real LLM calls are convertible tasks.
+
+**What changed after it.** Replaying the saved records 200 times with random tune/held-out splits (160 samples a site):
+
+| | Accepted | Wrong accepts | LLM calls saved |
+|---|---:|---:|---:|
+| Full swap, old gate | 7.5% | 23.6% of accepts | 5.8% |
+| Cascade + sample-size bound (now the default) | 47.4% | 3.0% of accepts | 26.4% |
+
+At 320 samples a site the cascade's wrong accepts fall to 1.1%. The scanner now sees 76% of grep-found LLM calls in the 68 repos (was 51%), raw HTTP and LangChain included. It flags 9 sites as convertible, and 7 of those are real decision calls (graders, judges, a reranker); before the precision fixes it flagged 25, mostly wrong. These numbers are offline replays: the live checks still to run are listed locally in `LIVE_TESTS.md`.
 
 | Conversion strategy | Run 1: migrated / gate metric / credits spent converting | Run 2: migrated / gate metric / credits spent converting |
 |---|---|---|
@@ -85,7 +100,7 @@ Two demo apps, 11 call sites, 160 samples per site. All scores are on the held-o
 | GLM-5.3-Flash first | 1 / 90.0% / 15,869 | 2 / 87.7% / 13,764 |
 | Naive (option names copied from code) | 2 / 80.1% / 0 | 2 / 80.1% / 0 |
 
-Writing the conversion is worth about 10 points over the naive baseline. DeepSeek-first had the best mean score and the lowest spend in both runs. Migration counts out of 8 are noisy: the spam site sits on the 95% line and flips between runs. Conversion memory made no measurable difference. In run 1, SIE's gliner2 returned intermittent errors, which counted as failures ([`eval/out/run1-gliner2-outage/`](eval/out/run1-gliner2-outage/)). The runs cost about $2.70 and $0.78 in SIE credits.
+Writing the conversion is worth about 10 points over the naive baseline. DeepSeek-first had the best mean score and the lowest spend in both runs. Migration counts out of 8 are noisy: the spam site sits on the 95% line and flips between runs. Conversion memory made no measurable difference. In run 1, SIE's gliner2 returned intermittent errors, which counted as failures (raw runs in `eval/out/`). The runs cost about $2.70 and $0.78 in SIE credits.
 
 ## Verify the results
 
@@ -117,4 +132,4 @@ rules.yaml          models, thresholds, budget
 - **Superlinked's migration guides** ([OpenAI → SIE](https://superlinked.com/docs/migrate/openai), [OpenAI Decisions → SIE](https://superlinked.com/docs/migrate/openai-decisions)): Tailorcut automates them.
 - **[SPELL](https://arxiv.org/pdf/2602.01107):** LLM-written API migrations checked by tests.
 
-Design notes: [`PLAN.md`](PLAN.md).
+Design notes: `PLAN.md` (local notes).

@@ -81,7 +81,7 @@ def _cached(key_parts: dict, fetch):
     return value, credits
 
 
-def _retry(fetch, attempts: int = 3):
+def _retry(fetch, attempts: int = 5):
     """Retry transient SIE failures (server errors, timeouts); never retry a request that is invalid."""
     import time
 
@@ -93,7 +93,7 @@ def _retry(fetch, attempts: int = 3):
             permanent = any(word in name for word in ("TooLong", "Validation", "Value", "Type", "Key", "Gated"))
             if permanent or attempt == attempts - 1:
                 raise
-            time.sleep(1.5 * (attempt + 1))
+            time.sleep(2.0 * (attempt + 1))
 
 
 def _credits(reply: Any) -> float:
@@ -108,6 +108,10 @@ def _credits(reply: Any) -> float:
 
 
 def _shape(text: str, shape: str):
+    if shape == "text":  # a wrapper that returns the reply's text, or a chain ending in StrOutputParser
+        return text
+    if shape == "message":  # a LangChain chat model's AIMessage: code reads .content
+        return SimpleNamespace(content=text, type="ai", role="assistant")
     if shape == "anthropic":
         return SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason="end_turn")
     if shape == "openai_responses":
@@ -119,13 +123,84 @@ def _shape(text: str, shape: str):
 # ------------------------------------------------------------ the three kinds of call
 
 
+def _confidence(probabilities: dict, positive: str | None, threshold: float | None) -> float:
+    """How sure the model was of the option it finally chose (same rule as Tailorcut's gate)."""
+    probs = {k: float(v) for k, v in (probabilities or {}).items()}
+    if not probs:
+        return 0.0
+    if positive and threshold is not None:
+        p = probs.get(positive, 0.0)
+        if p >= threshold:
+            return p
+        others = [v for k, v in probs.items() if k != positive]
+        return max(others) if others else 1.0 - p
+    return max(probs.values())
+
+
+def _fell_back() -> None:
+    meter = getattr(_local, "meter", None)
+    if meter is not None and isinstance(meter.get("raw"), dict):
+        meter["raw"] = {**meter["raw"], "fallback": True}
+
+
 def label(text: str, *, options: dict[str, str], instructions: str, reply_as: dict[str, str] | None = None,
           positive: str | None = None, threshold: float | None = None,
+          min_confidence: float | None = None, fallback=None,
           model: str = "fastino/GLiNER2.5-Decide", shape: str = "openai_chat"):
     """Pick one of `options` (name -> what it means) for `text`, and reply with reply_as[name].
 
     With `positive` and `threshold`, the positive option wins only when its probability is at
-    least `threshold` (tuned by Tailorcut on held-in samples)."""
+    least `threshold` (tuned by Tailorcut on held-in samples).
+
+    Confidence cascade: with `min_confidence` and `fallback` (the original LLM call, as a function),
+    the specialist answers only when it is at least that sure; otherwise fallback() runs and its reply
+    is returned unchanged. A specialist error also falls back."""
+    if fallback is not None and min_confidence is not None:
+        try:
+            choice, confidence = _label_choice(text, options, instructions, positive, threshold, model)
+        except Exception:
+            _fell_back()
+            return fallback()
+        if confidence < min_confidence:
+            _fell_back()
+            return fallback()
+        return _label_reply(choice, reply_as, shape)
+    choice, _ = _label_choice(text, options, instructions, positive, threshold, model)
+    return _label_reply(choice, reply_as, shape)
+
+
+async def alabel(text: str, *, fallback=None, **kwargs):
+    """label() for async code: the SIE call runs in a worker thread and an async fallback is awaited."""
+    import asyncio
+
+    min_confidence = kwargs.pop("min_confidence", None)
+    shape = kwargs.get("shape", "openai_chat")
+    keys = ("options", "instructions", "positive", "threshold", "model")
+    args = {k: kwargs[k] for k in keys if k in kwargs}
+    args.setdefault("positive", None)
+    args.setdefault("threshold", None)
+    args.setdefault("model", "fastino/GLiNER2.5-Decide")
+    try:
+        choice, confidence = await _in_thread(_label_choice, text, args["options"], args["instructions"],
+                                              args["positive"], args["threshold"], args["model"])
+    except Exception:
+        if fallback is None or min_confidence is None:
+            raise
+        _fell_back()
+        return await fallback()
+    if fallback is not None and min_confidence is not None and confidence < min_confidence:
+        _fell_back()
+        return await fallback()
+    return _label_reply(choice, kwargs.get("reply_as"), shape)
+
+
+def _label_reply(choice, reply_as, shape):
+    reply_text = (reply_as or {}).get(choice, choice) if choice else ""
+    return _shape(reply_text, shape)
+
+
+def _label_choice(text, options, instructions, positive, threshold, model):
+    """(chosen option name, confidence in it)."""
 
     def fetch():
         if "Decide" not in model:  # a zero-shot classifier: labels are the option descriptions
@@ -154,8 +229,7 @@ def label(text: str, *, options: dict[str, str], instructions: str, reply_as: di
             choice = positive
         elif choice == positive and others:
             choice = max(others, key=lambda name: raw["probabilities"].get(name, 0.0))
-    reply_text = (reply_as or {}).get(choice, choice) if choice else ""
-    return _shape(reply_text, shape)
+    return choice, _confidence(raw.get("probabilities") or {}, positive, threshold)
 
 
 def extract(text: str, *, fields: dict[str, str], formats: dict[str, str] | None = None,
@@ -206,6 +280,34 @@ def rank(query: str, candidates: Iterable, *, k: int | None = None, instruction:
     _record(credits, raw)
     ids = raw[: int(k)] if k is not None else raw
     return _shape(json.dumps(ids), shape)
+
+
+async def aextract(text: str, **kwargs):
+    """extract() for async code."""
+    return await _in_thread(extract, text, **kwargs)
+
+
+async def arank(query: str, candidates: Iterable, **kwargs):
+    """rank() for async code."""
+    return await _in_thread(rank, query, candidates, **kwargs)
+
+
+async def _in_thread(fn, *args, **kwargs):
+    """Run a blocking SIE call in a worker thread; its credits are metered on the calling thread."""
+    import asyncio
+
+    def call():
+        take_meter()
+        result = fn(*args, **kwargs)
+        return result, take_meter()
+
+    result, meter = await asyncio.to_thread(call)
+    mine = getattr(_local, "meter", None) or {"credits": 0.0, "calls": 0, "raw": None}
+    mine["credits"] += meter["credits"]
+    mine["calls"] += meter["calls"]
+    mine["raw"] = meter["raw"] if meter["raw"] is not None else mine["raw"]
+    _local.meter = mine
+    return result
 
 
 # ------------------------------------------------------------ helpers

@@ -1,0 +1,31 @@
+{
+ "task": "invoice_fields",
+ "kind": "extract",
+ "classification": {
+  "site_id": "benchapp/invoice_fields.py::read_invoice:7",
+  "kind": "extract",
+  "confidence": 0.85,
+  "target_model": "fastino/gliner2-large-v1",
+  "labels": [],
+  "fields": [
+   "invoice_number",
+   "invoice_date",
+   "seller_tax_id",
+   "iban",
+   "total"
+  ],
+  "reasons": [
+   "reply is parsed with json.loads",
+   "reply text is returned (line 18)",
+   "parsed reply is read by key: ['invoice_number', 'invoice_date', 'seller_tax_id', 'iban', 'total']",
+   "response_format is json_object"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 416,
+ "chunks": 2,
+ "chunk_size": 100,
+ "eval_size": 216,
+ "dataset": "mychen76/invoices-and-receipts_ocr_v1"
+}

@@ -1,0 +1,2 @@
+03:52:53 start: kind label, pool 1800, 5 chunks x 160, eval 1000
+05:49:22 start: kind label, pool 1800, 5 chunks x 160, eval 1000

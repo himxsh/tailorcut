@@ -1,0 +1,30 @@
+{
+ "task": "contact_fields",
+ "kind": "extract",
+ "classification": {
+  "site_id": "benchapp/contact_fields.py::extract_contact:7",
+  "kind": "extract",
+  "confidence": 0.85,
+  "target_model": "fastino/gliner2-large-v1",
+  "labels": [],
+  "fields": [
+   "first_name",
+   "last_name",
+   "email",
+   "phone_number"
+  ],
+  "reasons": [
+   "reply is parsed with json.loads",
+   "reply text is returned (line 17)",
+   "parsed reply is read by key: ['first_name', 'last_name', 'email', 'phone_number']",
+   "response_format is json_object"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1800,
+ "chunks": 5,
+ "chunk_size": 160,
+ "eval_size": 1000,
+ "dataset": "ai4privacy/pii-masking-200k"
+}

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -138,7 +139,9 @@ class Workspace:
         self.root = rewrite.import_root(self.copy, site.file)
         rewrite.install_helper(self.root)
 
-    def run(self, spec: dict, samples: list[dict], concurrency: int = 8) -> dict[str, dict]:
+    def run(self, spec: dict, samples: list[dict], concurrency: int = 8,
+            before_model: str | None = None) -> dict[str, dict]:
+        """Run the rewritten function. before_model: where a cascade's fallback LLM calls go (as in run_before)."""
         try:
             new_source = rewrite.apply(self.original, self.site, spec)
         except (SyntaxError, ValueError, KeyError) as exc:
@@ -146,7 +149,8 @@ class Workspace:
                               "calls": 0, "ms": 0, "raw": None} for s in samples}
         (self.copy / self.site.file).write_text(new_source, encoding="utf-8")
         results = run_function(self.root, rewrite.module_name(self.copy, self.site.file), self.site.function,
-                               samples, before_model=None, cache_path=self.cache_path, concurrency=concurrency)
+                               samples, before_model=before_model, cache_path=self.cache_path,
+                               concurrency=concurrency)
         for r in results:
             sie.LEDGER.add("after", r["credits"], r["calls"])
         return {r["id"]: r for r in results}
@@ -273,6 +277,18 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
+def wilson_lower(p: float, n: int, z: float) -> float:
+    """Lower end of the Wilson interval for a proportion p measured on n rows (z=0: p itself)."""
+    if n == 0:
+        return 0.0
+    if z <= 0:
+        return p
+    d = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / d
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
+    return max(0.0, centre - half)
+
+
 def gate(kind: str, samples: list[dict], before: dict[str, dict], after: dict[str, dict], rules: dict,
          max_failures: int = 12) -> GateResult:
     g = rules["gate"]
@@ -311,6 +327,14 @@ def gate(kind: str, samples: list[dict], before: dict[str, dict], after: dict[st
         name = "agreement (disagreements where the specialist matched the real answer forgiven)" \
             if adjusted is not None else "agreement"
         reasons.append(f"{name} {metric:.1%} is below the {threshold:.0%} gate")
+    else:
+        # A pass on few rows can be luck: also ask that the worst case the rows allow is not far under the bar.
+        z, tolerance = float(g.get("confidence_z", 0)), float(g.get("confidence_tolerance", 0))
+        lower = wilson_lower(metric, n, z)
+        if n and lower < threshold - tolerance:
+            passed = False
+            reasons.append(f"{metric:.1%} on {n} rows is too few to be sure: the true rate could be as low as "
+                           f"{lower:.1%}, more than {tolerance:.0%} under the {threshold:.0%} gate (add samples)")
     if acc_b is not None and acc_a is not None and acc_a < acc_b - float(g["max_accuracy_drop_vs_before"]):
         passed = False
         reasons.append(f"accuracy on real answers fell from {acc_b:.1%} to {acc_a:.1%}")
@@ -383,3 +407,84 @@ def tune_threshold(spec: dict, samples: list[dict], before: dict[str, dict], aft
         if result.score > best + 1e-9 or (abs(result.score - best) < 1e-9 and abs(t - 0.5) < abs((best_t or 0) - 0.5)):
             best_t, best = t, result.score
     return best_t, best
+
+
+# ------------------------------------------------------------ the confidence cascade
+# The specialist answers when it is sure; below a cutoff the original LLM call runs instead. The cutoff is
+# chosen on the tune half from the probabilities SIE already returned, so choosing it costs nothing, and the
+# held-out half then runs the real cascade code. The helper template computes confidence the same way.
+
+
+def deciding_gate(run: dict) -> dict:
+    """The gate result that decided a site: the cascade's when it migrated as a cascade, else the full swap's."""
+    c = run.get("cascade") or {}
+    if run.get("status") == "migrated" and c.get("gate") and (run.get("spec") or {}).get("min_confidence") is not None:
+        return c["gate"]
+    return run.get("held_out_gate") or {}
+
+
+def cascade_note(run: dict) -> str | None:
+    """One sentence on the cascade, for evidence, PR bodies and reports."""
+    c, spec = run.get("cascade") or {}, run.get("spec") or {}
+    if run.get("status") != "migrated" or spec.get("min_confidence") is None:
+        return None
+    return (f"Confidence cascade: the specialist answers when it is at least {spec['min_confidence']:.2f} sure "
+            f"({c.get('held_out_share', 0):.0%} of held-out inputs); otherwise the original LLM call runs unchanged.")
+
+
+def confidence_of(raw: dict | None, spec: dict) -> float | None:
+    """How sure the specialist was of the option it finally chose (after any tuned threshold)."""
+    probs = (raw.get("probabilities") if isinstance(raw, dict) else None) or {}
+    if not probs:
+        return None
+    probs = {k: float(v) for k, v in probs.items()}
+    positive, threshold = spec.get("positive"), spec.get("threshold")
+    if positive and threshold is not None:
+        p = probs.get(positive, 0.0)
+        if p >= float(threshold):
+            return p
+        others = [v for k, v in probs.items() if k != positive]
+        return max(others) if others else 1.0 - p
+    return max(probs.values())
+
+
+def with_cascade(spec: dict, samples: list[dict], before: dict[str, dict], after: dict[str, dict],
+                 cutoff: float) -> tuple[dict[str, dict], float]:
+    """What the cascade would have returned: below `cutoff` the original's (recorded) output and cost.
+    Returns (simulated after, share of rows the specialist answered)."""
+    out, mine, total = dict(after), 0, 0
+    for s in samples:
+        a, b = after.get(s["id"]), before.get(s["id"])
+        if not a or not b or b.get("error"):
+            continue
+        total += 1
+        conf = confidence_of(a.get("raw"), spec)
+        if a.get("error") or conf is None or conf < cutoff:
+            out[s["id"]] = {**a, "output": b.get("output"), "error": None, "fallback": True,
+                            "credits": (a.get("credits") or 0) + (b.get("credits") or 0)}
+        else:
+            mine += 1
+    return out, (mine / total if total else 0.0)
+
+
+def pick_cutoff(kind: str, spec: dict, samples: list[dict], before: dict[str, dict], after: dict[str, dict],
+                rules: dict) -> dict | None:
+    """The lowest confidence cutoff whose cascade clears the gate, by a safety margin, on these rows.
+    Returns {"cutoff", "share", "score"} or None if the specialist cannot take enough of the traffic."""
+    c = rules.get("cascade") or {}
+    if not c.get("enabled", True) or kind not in ("label", "yes_no"):
+        return None
+    margin, min_share = float(c.get("tune_margin", 0.02)), float(c.get("min_share", 0.2))
+    threshold = float(rules["gate"][THRESHOLD_KEY[kind]])
+    plain = {**rules, "gate": {**rules["gate"], "confidence_z": 0}}  # the bound is the held-out half's job
+    confs = sorted({x for s in samples
+                    if (x := confidence_of((after.get(s["id"]) or {}).get("raw"), spec)) is not None})
+    for cut in confs:
+        mixed, share = with_cascade(spec, samples, before, after, cut)
+        if share < min_share:
+            break
+        g = gate(kind, samples, before, mixed, plain)
+        metric = g.adjusted_agreement if g.adjusted_agreement is not None else g.agreement
+        if g.passed and metric >= threshold + margin:
+            return {"cutoff": cut, "share": share, "score": g.score}
+    return None

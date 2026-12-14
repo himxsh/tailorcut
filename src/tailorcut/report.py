@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import html
 import json
+import time
 from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
+
+from tailorcut import shadow
 
 CREDIT_USD = 0.00001
 
@@ -19,7 +22,7 @@ def _pct(x) -> str:
 def rows(report: dict) -> list[dict]:
     out = []
     for r in report["sites"]:
-        held = r.get("held_out_gate") or {}
+        held = shadow.deciding_gate(r)
         cost = held.get("cost") or {}
         out.append({
             "site": f"{r['site']['file']}:{r['site']['line']}",
@@ -86,55 +89,175 @@ def print_summary(report: dict, console: Console) -> None:
     console.print(line)
 
 
+JOBS = {
+    "label": "Sorts into categories",
+    "yes_no": "Answers yes or no",
+    "extract": "Pulls out details",
+    "rank": "Picks the best matches",
+    "embed": "Builds search vectors",
+    "generate": "Writes free text",
+}
+VERDICT = {"migrated": ("Switched", "ok"), "rejected": ("Refused", "no"), "skipped": ("Left alone", "off")}
+MAX_ACCURACY_DROP = 0.02
+
 CSS = """
-body{font:15px/1.5 -apple-system,system-ui,sans-serif;margin:2rem auto;max-width:1100px;padding:0 1rem;color:#1d1d1f}
-h1{font-size:1.6rem;margin-bottom:.2rem}.sub{color:#666;margin-top:0}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:.8rem;margin:1.2rem 0}
-.card{border:1px solid #e3e3e3;border-radius:10px;padding:.8rem 1rem}.card b{font-size:1.6rem;display:block}
-table{border-collapse:collapse;width:100%;font-size:14px}th,td{border-bottom:1px solid #eee;padding:.5rem;text-align:left;vertical-align:top}
-th{background:#fafafa}.migrated{color:#0a7d32;font-weight:600}.rejected{color:#a15c00;font-weight:600}.skipped{color:#888}
-code{font-size:13px}details{margin:.4rem 0}pre{background:#f7f7f7;padding:.8rem;overflow:auto;font-size:12px}
+*{box-sizing:border-box}
+body{font:17px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif;margin:0;background:#F6F4EF;color:#15171A}
+main{max-width:860px;margin:0 auto;padding:56px 24px 80px}
+.eyebrow{font-size:13px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:#C2311A;margin:0}
+h1{font-size:40px;line-height:1.1;margin:8px 0 6px;letter-spacing:-.02em}
+.sub{color:#6B6F76;margin:0 0 32px}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:40px}
+.stat{border-radius:14px;padding:18px 22px;background:#fff}
+.stat .n{font-size:44px;font-weight:800;line-height:1}
+.stat .l{color:#4A4E55;margin-top:4px}
+.stat.ok .n{color:#0F7A4B}.stat.no .n{color:#C2311A}.stat.off .n{color:#A0A3A8}
+.feature{background:#fff;border-radius:14px;padding:20px 24px;margin-bottom:12px;border-left:6px solid #D5D2CA}
+.feature.ok{border-left-color:#0F7A4B}.feature.no{border-left-color:#C2311A}
+.feature.off{background:transparent;padding:10px 24px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:16px}
+.job{font-size:20px;font-weight:700;margin:0}
+.off .job{font-size:17px;font-weight:600;color:#4A4E55}
+.pill{font-size:14px;font-weight:700;padding:5px 14px;border-radius:999px;white-space:nowrap}
+.pill.ok{background:#E3F2EA;color:#0F7A4B}.pill.no{background:#FBE4DF;color:#B42E17}.pill.off{background:#ECE9E1;color:#6B6F76}
+.why{margin:6px 0 0;color:#4A4E55}
+.off .why{font-size:15px;margin:0}
+.nums{display:flex;gap:40px;margin-top:14px}
+.num b{display:block;font-size:26px;line-height:1.1}
+.num span{font-size:14px;color:#6B6F76}
+.ok .num b{color:#0F7A4B}.no .num.acc b{color:#C2311A}.no .num.cost b{color:#A0A3A8}
+details{margin-top:12px;font-size:14px}summary{cursor:pointer;color:#6B6F76}
+table{border-collapse:collapse;width:100%;margin-top:8px}th,td{border-bottom:1px solid #ECE9E1;padding:6px 8px;text-align:left;vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#6B6F76}
+td.right{color:#0F7A4B;font-weight:600}td.wrong{color:#B42E17;font-weight:600}
+h3{font-size:14px;text-transform:uppercase;letter-spacing:.08em;color:#6B6F76;margin:32px 0 8px}
 """
+
+
+def _p(x) -> str:
+    return "–" if x is None else f"{x:.0%}" if abs(x * 100 - round(x * 100)) < 0.05 else f"{x:.1%}"
+
+
+def _why(r: dict, raw: dict) -> str:
+    """One short plain sentence: the single most important reason."""
+    g = shadow.deciding_gate(raw)
+    if r["status"] == "skipped":
+        if r["kind"] == "embed":
+            return "Switching would mean rebuilding all stored search data."
+        if r["kind"] == "generate":
+            return "Free writing needs a big model."
+        return r["reason"][:1].upper() + r["reason"][1:]
+    if not g:
+        return r["reason"][:1].upper() + r["reason"][1:]
+    if r["status"] == "migrated":
+        if (raw.get("spec") or {}).get("min_confidence") is not None:
+            share = (raw.get("cascade") or {}).get("held_out_share") or 0
+            return f"Handles the {share:.0%} of cases it is sure about; the big model still does the rest."
+        return "Just as good on examples it had never seen."
+    if g.get("errors"):
+        return f"The cheaper version crashed on {g['errors']} of {g['n']} examples."
+    if r["acc_before"] is not None and r["acc_after"] is not None and r["acc_before"] - r["acc_after"] > MAX_ACCURACY_DROP:
+        return "It got fewer answers right than the big model."
+    adj = r["adjusted"] if r["adjusted"] is not None else r["agreement"]
+    if adj is not None and g.get("threshold") is not None and adj < g["threshold"]:
+        return f"It matched the big model only {_p(adj)} of the time; it needs {_p(g['threshold'])}."
+    return r["reason"][:1].upper() + r["reason"][1:]
+
+
+DATASETS = {"ucirvine/sms_spam": "real SMS messages"}
+
+
+def _app_name(root: str) -> str:
+    """helpdesk_app and its copy helpdesk_app_dataset are the same app: show both as "Helpdesk app"."""
+    name = Path(root).name
+    for suffix in ("_dataset", "-dataset"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+    name = name.replace("_", " ").replace("-", " ").strip()
+    return name[:1].upper() + name[1:]
+
+
+def _source(report: dict, workdir: Path) -> str:
+    """What the features were tested on, in a few words."""
+    srcs = {(s.get("samples") or {}).get("source") for s in report["sites"]} - {None}
+    if not srcs:
+        return ""
+    if srcs != {"provided"}:
+        return "generated examples"
+    for f in sorted((workdir / "samples").glob("*.jsonl")):
+        line = f.read_text(encoding="utf-8").split("\n", 1)[0]
+        try:
+            name = json.loads(line).get("source")
+        except ValueError:
+            name = None
+        if name:
+            return DATASETS.get(name, f"real data ({name})")
+    return "real labelled data"
 
 
 def write_html(report: dict, out_dir: Path) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     t = totals(report)
     e = html.escape
-    body = [f"<h1>Tailorcut: {e(Path(report['root']).name)}</h1>",
-            f"<p class=sub>mode {e(report.get('mode', 'full'))} · {report.get('samples_per_site')} samples per site · "
-            f"run cost {t['run_credits']:,.0f} credits (${t['run_credits'] * CREDIT_USD:.2f})</p>",
-            "<div class=cards>",
-            f"<div class=card><b>{t['sites']}</b>LLM call sites</div>",
-            f"<div class=card><b>{t['migrated']}</b>migrated to SIE specialists</div>",
-            f"<div class=card><b>{t['rejected']}</b>rejected by the gate</div>",
-            f"<div class=card><b>{_pct(t['saving_on_migrated'])}</b>fewer credits on migrated calls</div>",
-            "</div>",
-            "<table><tr><th>Call site</th><th>Kind → model</th><th>Result</th><th>Held-out agreement</th>"
-            "<th>Accuracy before → after</th><th>Credits/call</th><th>Latency (median)</th></tr>"]
-    for r, raw in zip(rows(report), report["sites"]):
-        agree = "–" if r["agreement"] is None else f"{_pct(r['agreement'])}" + (
-            f"<br><small>{_pct(r['adjusted'])} counting known-right</small>" if r["adjusted"] is not None else "") + \
-            f"<br><small>n={r['n']}</small>"
-        acc = "–" if r["acc_before"] is None else f"{_pct(r['acc_before'])} → {_pct(r['acc_after'])}"
-        cred = "–" if r["credits_before"] is None else f"{r['credits_before']:.1f} → {r['credits_after']:.1f}" + (
-            f"<br><small>{r['saving']:.0%} less</small>" if r["saving"] is not None else "")
-        lat = "–" if r["ms_before"] is None else f"{r['ms_before']:.0f} → {r['ms_after']:.0f} ms"
-        detail = ""
-        if raw.get("spec"):
-            detail = f"<details><summary>conversion</summary><pre>{e(json.dumps(raw['spec'], indent=1))}</pre></details>"
-        fails = (raw.get("held_out_gate") or {}).get("failures") or []
-        if fails:
-            items = "".join(f"<li>{e(' / '.join(map(str, f['args'].values()))[:160])} → before <code>{e(json.dumps(f['before']))[:80]}</code>, "
-                            f"after <code>{e(json.dumps(f['after']))[:80]}</code>, known <code>{e(json.dumps(f['gold']))[:80]}</code></li>"
-                            for f in fails[:6])
-            detail += f"<details><summary>disagreements</summary><ul>{items}</ul></details>"
-        body.append(f"<tr><td><code>{e(r['site'])}</code><br>{e(r['function'])}()</td>"
-                    f"<td>{e(r['kind'])}<br><small>{e(r['model'])}</small></td>"
-                    f"<td><span class={r['status']}>{r['status']}</span><br><small>{e(r['reason'])}</small>{detail}</td>"
-                    f"<td>{agree}</td><td>{acc}</td><td>{cred}</td><td>{lat}</td></tr>")
-    body.append("</table>")
-    page = f"<!doctype html><meta charset=utf-8><title>Tailorcut report</title><style>{CSS}</style>{''.join(body)}"
+    src = _source(report, out_dir.parent)
+    app = _app_name(report["root"])
+    title = f"{app} · {src}" if src else app
+    sub = ("Each AI feature was tested on examples it never saw while being built. "
+           "It is only switched if the cheaper model is just as good.")
+    saving = f" · {t['saving_on_migrated']:.0%} cheaper" if t["saving_on_migrated"] is not None else ""
+    body = ["<main>",
+            "<p class=eyebrow>Tailorcut report</p>",
+            f"<h1>{e(title)}</h1>",
+            f"<p class=sub>{e(sub)}</p>",
+            "<div class=summary>",
+            f"<div class='stat ok'><div class=n>{t['migrated']}</div><div class=l>switched{saving}</div></div>",
+            f"<div class='stat no'><div class=n>{t['rejected']}</div><div class=l>refused, to protect quality</div></div>",
+            f"<div class='stat off'><div class=n>{t['skipped']}</div><div class=l>left alone</div></div>",
+            "</div>"]
+    order = {"migrated": 0, "rejected": 1, "skipped": 2}
+    pairs = sorted(zip(rows(report), report["sites"]), key=lambda p: order.get(p[0]["status"], 3))
+    shown_heading = False
+    for r, raw in pairs:
+        word, cls = VERDICT.get(r["status"], (r["status"], "off"))
+        g = shadow.deciding_gate(raw)
+        if r["status"] == "skipped" and not shown_heading:
+            body.append("<h3>Left alone on purpose</h3>")
+            shown_heading = True
+        parts = [f"<div class='feature {cls}'><div class=top><p class=job>{e(JOBS.get(r['kind'], r['kind']))}</p>"]
+        if r["status"] != "skipped":
+            parts.append(f"<span class='pill {cls}'>{word}</span>")
+        parts.append(f"</div><p class=why>{e(_why(r, raw))}</p>")
+        if g:
+            nums = []
+            if r["acc_before"] is not None and r["acc_after"] is not None:
+                nums.append(f"<div class='num acc'><b>{_p(r['acc_before'])} → {_p(r['acc_after'])}</b>"
+                            "<span>right answers, big → cheaper</span></div>")
+            if r["saving"] is not None:
+                label = "cheaper per call" if r["status"] == "migrated" else "cheaper, if it had passed"
+                nums.append(f"<div class='num cost'><b>{r['saving']:.0%}</b><span>{label}</span></div>")
+            if nums:
+                parts.append(f"<div class=nums>{''.join(nums)}</div>")
+            fails = g.get("failures") or []
+            if fails:
+                rows_html = "".join(
+                    "<tr><td>{}</td><td>{}</td><td class={}>{}</td><td>{}</td></tr>".format(
+                        e(" / ".join(map(str, f["args"].values()))[:120]),
+                        e(json.dumps(f["before"])[:50]),
+                        "right" if f.get("after") == f.get("gold") else "wrong",
+                        e(json.dumps(f["after"])[:50]) if not f.get("error") else "crashed",
+                        e(json.dumps(f["gold"])[:50]))
+                    for f in fails[:8])
+                parts.append(f"<details><summary>Details</summary><p>{e(r['function'])}() in "
+                             f"<code>{e(r['site'])}</code> · {e(r['reason'])}</p>"
+                             "<table><tr><th>Example</th><th>Big model</th><th>Cheaper</th><th>Right answer</th></tr>"
+                             f"{rows_html}</table></details>")
+        parts.append("</div>")
+        body.append("".join(parts))
+    when = time.strftime("%d %b %Y, %H:%M", time.localtime(report.get("time") or time.time()))
+    body.append(f"<p class=sub style='margin-top:32px;font-size:14px'>Run on {when} · cost "
+                f"${t['run_credits'] * CREDIT_USD:.2f}</p></main>")
+    page = (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+            f"<title>Tailorcut report: {e(title)}</title><style>{CSS}</style>{''.join(body)}")
     path = out_dir / "index.html"
     path.write_text(page, encoding="utf-8")
     return path

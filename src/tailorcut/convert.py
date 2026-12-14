@@ -191,6 +191,8 @@ def normalize(raw: dict, source: str, site: CallSite, cls: Classification, rules
 def naive_spec(source: str, site: CallSite, cls: Classification, rules: dict) -> dict:
     """The baseline: copy names from the code, no descriptions, no thought about the reply."""
     placeholders = re.findall(r"\{([^{}]+)\}", site.prompt)
+    # only the inputs: `{', '.join(LABELS)}` in a prompt is part of the instructions, not the text to judge
+    placeholders = [p for p in placeholders if p.strip() in site.params] or placeholders
     text = placeholders[0] if len(placeholders) == 1 else (
         'f"' + "\\n".join(f"{p}: {{{p}}}" for p in placeholders) + '"' if placeholders else (site.params or ["''"])[0])
     raw: dict = {"text_expr": text, "instructions": site.prompt.split("\n")[0][:200], "options": [], "fields": [],

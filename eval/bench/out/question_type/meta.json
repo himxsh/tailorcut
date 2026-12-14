@@ -1,0 +1,31 @@
+{
+ "task": "question_type",
+ "kind": "label",
+ "classification": {
+  "site_id": "benchapp/question_type.py::question_type:8",
+  "kind": "label",
+  "confidence": 0.9,
+  "target_model": "fastino/GLiNER2.5-Decide",
+  "labels": [
+   "abbreviation",
+   "description",
+   "entity",
+   "human",
+   "location",
+   "numeric"
+  ],
+  "fields": [],
+  "reasons": [
+   "reply text is returned (line 16)",
+   "reply is checked against LABELS = ['abbreviation', 'description', 'entity', 'human', 'location', 'numeric']",
+   "reply text is normalised with .lower(), .strip()"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1586,
+ "chunks": 5,
+ "chunk_size": 160,
+ "eval_size": 786,
+ "dataset": "SetFit/TREC-QC"
+}

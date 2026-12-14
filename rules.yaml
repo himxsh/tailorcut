@@ -5,8 +5,12 @@
 call_patterns:
   chat:
     - chat.completions.create     # OpenAI chat
+    - chat.completions.parse      # OpenAI structured outputs (also beta.chat.completions.parse)
     - responses.create            # OpenAI Responses API
+    - responses.parse
     - messages.create             # Anthropic
+    - litellm.completion          # LiteLLM: OpenAI-shaped replies from any provider
+    - litellm.acompletion
   embed:
     - embeddings.create           # OpenAI embeddings
 
@@ -64,6 +68,19 @@ gate:
   # A disagreement where the specialist gives the known right answer and the before model does not
   # is not counted against the specialist. Raw agreement is still reported next to it.
   forgive_correct_disagreements: true
+  # A pass must also hold at the low end of its confidence interval (Wilson, z below), within this
+  # tolerance of the bar: a 96% pass on 60 rows can be an 89% system. Chosen with
+  # eval/bench/simulate_gate.py on the saved benchmark answers.
+  confidence_z: 1.28
+  confidence_tolerance: 0.03
+
+# Confidence cascade (label and yes/no): the specialist answers when it is at least `cutoff` sure,
+# otherwise the original LLM call runs. The cutoff is picked on the tune half, aiming `tune_margin`
+# above the gate; the held-out half then judges the real cascade. Below `min_share` it is not worth it.
+cascade:
+  enabled: true
+  tune_margin: 0.02
+  min_share: 0.2
 
 # Synthetic samples: written for a known answer ("8 tickets whose category is billing") by a model
 # that is not the before model, so the before model is not graded on its own work.

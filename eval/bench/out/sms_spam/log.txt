@@ -1,0 +1,9 @@
+02:54:25 start: kind yes_no, pool 1542, 5 chunks x 160, eval 742
+03:01:08 naive on eval: agreement 0.843, acc 0.9635258358662614 -> 0.8586626139817629
+03:03:27 chunk 0: rejected, held-out 0.9545454545454546, eval 0.9650455927051672 (passed on eval: True)
+03:05:48 start: kind yes_no, pool 1542, 5 chunks x 160, eval 742
+03:05:48 naive on eval: agreement 0.843, acc 0.9635258358662614 -> 0.8586626139817629
+03:09:51 chunk 1: rejected, held-out 0.8620689655172413, eval 0.9118541033434651 (passed on eval: False)
+03:14:24 chunk 2: rejected, held-out 0.875, eval 0.9042553191489362 (passed on eval: False)
+03:18:58 chunk 3: rejected, held-out 0.8615384615384616, eval 0.9483282674772037 (passed on eval: False)
+03:22:02 chunk 4: rejected, held-out 0.7976190476190477, eval 0.878419452887538 (passed on eval: False)

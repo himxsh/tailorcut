@@ -19,7 +19,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from tailorcut import rewrite
+from tailorcut import rewrite, shadow
 from tailorcut.samples import slug as site_slug
 from tailorcut.scan import CallSite, Usage
 
@@ -39,7 +39,7 @@ def _num(x, digits=1) -> str:
 
 
 def evidence_md(run: dict, rules: dict) -> str:
-    site, cls, held, tune = run["site"], run["classification"], run["held_out_gate"] or {}, run["tune_gate"] or {}
+    site, cls, held, tune = run["site"], run["classification"], shadow.deciding_gate(run), run["tune_gate"] or {}
     cost = held.get("cost", {})
     spec = run["spec"] or {}
     b, a = cost.get("before_credits_per_call") or 0, cost.get("after_credits_per_call") or 0
@@ -48,6 +48,7 @@ def evidence_md(run: dict, rules: dict) -> str:
         "",
         f"**{run['status'].upper()}**: {run['reason']}",
         "",
+        *([shadow.cascade_note(run), ""] if shadow.cascade_note(run) else []),
         f"Call site: `{site['file']}:{site['line']}` · kind: **{cls['kind']}** "
         f"(classifier confidence {cls['confidence']:.2f}) · before: `{rules['before_model']}` on SIE",
         "",
@@ -187,7 +188,7 @@ def build(repo: Path, run: dict, rules: dict) -> dict[str, str]:
     files[f"{pkg}/__init__.py"] = '"""Helpers added by Tailorcut: specialist-model calls on Superlinked SIE."""\n'
     files[f"{pkg}/sie_client.py"] = rewrite.TEMPLATE.read_text(encoding="utf-8")
     files[f"tailorcut/evidence/{slug}.md"] = evidence_md(run, rules)
-    held = run["held_out_gate"]
+    held = shadow.deciding_gate(run)
     records = [{k: r[k] for k in ("args", "gold", "before")} for r in held["records"]]
     files[f"tests/tailorcut/{slug}.samples.json"] = json.dumps(records, indent=1, default=str) + "\n"
     files[f"tests/tailorcut/test_{slug}_shadow.py"] = TEST_TEMPLATE.format(
@@ -202,7 +203,7 @@ def pr_title(run: dict) -> str:
 
 
 def pr_body(run: dict, rules: dict) -> str:
-    held = run["held_out_gate"]
+    held = shadow.deciding_gate(run)
     cost = held["cost"]
     site = run["site"]
     body = [
@@ -210,6 +211,7 @@ def pr_body(run: dict, rules: dict) -> str:
         f"**{run['classification']['kind']}** job, and moved that one call to `{run['spec']['model']}` on "
         f"Superlinked SIE. The code that reads the reply is unchanged: the helper returns the same reply shape.",
         "",
+        *([shadow.cascade_note(run), ""] if shadow.cascade_note(run) else []),
         f"- Held-out agreement with the original: **{_pct(held['agreement'])}**"
         + (f" ({_pct(held['adjusted_agreement'])} counting known-right answers)" if held.get("adjusted_agreement") is not None else ""),
     ]

@@ -125,10 +125,66 @@ def test_gate_label_forgives_specialist_when_it_is_right():
     samples = [{"id": str(i), "args": {"t": str(i)}, "gold": "a"} for i in range(10)]
     before = {str(i): _res("b" if i == 0 else "a", 10) for i in range(10)}  # the before model is wrong once
     after = {str(i): _res("a", 2) for i in range(10)}
-    g = shadow.gate("label", samples, before, after, RULES)
+    no_bound = {**RULES, "gate": {**RULES["gate"], "confidence_z": 0}}  # 10 rows: too few for the bound
+    g = shadow.gate("label", samples, before, after, no_bound)
     assert g.agreement == 0.9 and g.adjusted_agreement == 1.0 and g.passed
     assert g.before_accuracy == 0.9 and g.after_accuracy == 1.0
     assert g.cost["saving"] == pytest.approx(0.8)
+
+
+def test_gate_needs_enough_rows_to_be_sure():
+    # 100% on 10 rows could be a ~86% system: rejected. 98% on 200 rows is safely over the bar: passed.
+    def run(n, wrong):
+        samples = [{"id": str(i), "args": {}, "gold": None} for i in range(n)]
+        before = {str(i): _res("a") for i in range(n)}
+        after = {str(i): _res("b" if i < wrong else "a") for i in range(n)}
+        return shadow.gate("label", samples, before, after, RULES)
+    small, big = run(10, 0), run(200, 4)
+    assert not small.passed and "too few to be sure" in " ".join(small.reasons)
+    assert big.passed
+    assert shadow.wilson_lower(0.96, 80, 0) == 0.96
+    assert 0.90 < shadow.wilson_lower(0.96, 80, 1.28) < 0.94
+
+
+def _cascade_rows():
+    """40 rows: the specialist is sure (0.95) and right on 30, unsure (0.55) and wrong on 10."""
+    samples, before, after = [], {}, {}
+    for i in range(40):
+        sure = i < 30
+        samples.append({"id": str(i), "args": {}, "gold": "a"})
+        before[str(i)] = _res("a", 10)
+        after[str(i)] = _res("a" if sure else "b", 2, raw={"choice": "a" if sure else "b",
+                                                           "probabilities": {"a": 0.95, "b": 0.05} if sure
+                                                           else {"a": 0.45, "b": 0.55}})
+    return samples, before, after
+
+
+def test_cascade_cutoff_sends_unsure_rows_to_the_llm():
+    samples, before, after = _cascade_rows()
+    spec = {"kind": "label", "options": {"a": "", "b": ""}}
+    assert shadow.gate("label", samples, before, after, RULES).passed is False  # the full swap fails
+    pick = shadow.pick_cutoff("label", spec, samples, before, after, RULES)
+    assert pick == {"cutoff": 0.95, "share": 0.75, "score": pick["score"]}
+    mixed, share = shadow.with_cascade(spec, samples, before, after, pick["cutoff"])
+    assert share == 0.75 and mixed["35"]["output"] == "a" and mixed["35"]["fallback"]
+    assert mixed["35"]["credits"] == 12  # the specialist call was paid, then the LLM call
+    assert shadow.gate("label", samples, before, mixed, {**RULES, "gate": {**RULES["gate"], "confidence_z": 0}}).passed
+
+
+def test_cascade_confidence_follows_the_tuned_threshold():
+    spec = {"positive": "spam", "threshold": 0.3}
+    assert shadow.confidence_of({"probabilities": {"spam": 0.35, "ham": 0.65}}, spec) == 0.35  # spam chosen, barely
+    assert shadow.confidence_of({"probabilities": {"spam": 0.10, "ham": 0.90}}, spec) == 0.90
+    assert shadow.confidence_of({"probabilities": {"x": 0.7, "y": 0.3}}, {}) == 0.7
+    assert shadow.confidence_of(["c1", "c2"], {}) is None  # a ranking has no probabilities
+
+
+def test_cascade_needs_a_worthwhile_share():
+    samples, before, after = _cascade_rows()
+    spec = {"kind": "label", "options": {"a": "", "b": ""}}
+    rules = {**RULES, "cascade": {**RULES["cascade"], "min_share": 0.8}}
+    assert shadow.pick_cutoff("label", spec, samples, before, after, rules) is None
+    assert shadow.pick_cutoff("extract", spec, samples, before, after, RULES) is None
 
 
 def test_gate_fails_on_errors_and_accuracy_drop():
@@ -198,6 +254,77 @@ def test_runner_runs_rewritten_function_with_fake_sie(tmp_path, sites):
     assert out["1"]["credits"] == 2 and out["1"]["raw"]["choice"] == "billing"
 
 
+def test_rewrite_cascade_keeps_the_original_call_as_fallback(sites):
+    site = sites["triage_ticket"]
+    spec = {"kind": "label", "model": "fastino/GLiNER2.5-Decide", "text": "body", "instructions": "Which team?",
+            "options": {"billing": "money", "bug": "broken"}, "reply_as": {"billing": "billing", "bug": "bug"},
+            "min_confidence": 0.8}
+    new = rewrite.apply(source(site), site, spec)
+    ast.parse(new)
+    assert "min_confidence=0.8" in new and "fallback=lambda: llm.openai_client().chat.completions.create(" in new
+    assert new.count("chat.completions.create(") == 1  # only inside the fallback
+
+
+def test_rewrite_awaited_call_uses_the_async_helper(tmp_path):
+    from tailorcut.scan import scan_source
+    src = ("async def route(client, text):\n"
+           "    resp = await client.chat.completions.create(model='m', messages=[{'role': 'user', 'content': text}])\n"
+           "    return resp.choices[0].message.content.strip().lower() in ('billing', 'bug')\n")
+    site = scan_source(src, "a.py", RULES["call_patterns"])[0]
+    spec = {"kind": "label", "model": "m", "text": "text", "instructions": "?", "options": {"billing": "", "bug": ""},
+            "reply_as": {"billing": "billing", "bug": "bug"}, "min_confidence": 0.7}
+    new = rewrite.apply(src, site, spec)
+    assert "await sie_client.alabel(" in new and "fallback=lambda: client.chat.completions.create(" in new
+
+
+FAKE_SIE = (
+    "class SIEClient:\n"
+    "    def __init__(self, **kw): pass\n"
+    "    def extract(self, model, items, output_schema=None, **kw):\n"
+    "        t = items[0].text.lower()\n"
+    "        c = 'billing' if 'charge' in t else 'bug'\n"
+    "        p = 0.6 if 'maybe' in t else 0.95\n"
+    "        return [{'data': {'answer': {'choice': c, 'probabilities': {c: p, 'other': 1 - p}}},"
+    " 'request': {'credits_debited': 2}}]\n")
+FAKE_LLM = (
+    "from types import SimpleNamespace as N\n"
+    "MODEL = 'fake'\n"
+    "class _C:\n"
+    "    def create(self, **kw):\n"
+    "        msg = N(content='account')\n"
+    "        return N(choices=[N(message=msg)], usage=None)\n"
+    "def openai_client():\n"
+    "    return N(chat=N(completions=_C()))\n")
+
+
+def _fake_workspace(ws):
+    fake = ws.root / "sie_sdk"
+    fake.mkdir()
+    (fake / "__init__.py").write_text(FAKE_SIE)
+    (fake / "types.py").write_text("class Item:\n    def __init__(self, text=None, id=None): self.text, self.id = text, id\n")
+    (ws.copy / "helpdesk" / "llm.py").write_text(FAKE_LLM)
+
+
+def test_runner_runs_the_cascade_end_to_end(tmp_path, sites):
+    """Rewritten triage function with a cascade, run by the real runner: sure -> specialist, unsure -> the LLM."""
+    import os
+    os.environ.setdefault("SIE_API_KEY", "test")
+    site = sites["triage_ticket"]
+    ws = shadow.Workspace(HELPDESK, site, tmp_path / "cache.sqlite")
+    try:
+        _fake_workspace(ws)
+        spec = {"kind": "label", "model": "fastino/GLiNER2.5-Decide", "text": "body", "instructions": "?",
+                "options": {"billing": "money", "bug": "broken"}, "reply_as": {"billing": "billing", "bug": "bug"},
+                "min_confidence": 0.8}
+        samples = [{"id": "1", "args": {"body": "double charge"}},
+                   {"id": "2", "args": {"body": "maybe a bug, maybe my account"}}]
+        out = ws.run(spec, samples, concurrency=2)
+    finally:
+        ws.close()
+    assert out["1"]["output"] == "billing" and not out["1"]["raw"].get("fallback")
+    assert out["2"]["output"] == "account" and out["2"]["raw"]["fallback"] is True  # the original call answered
+
+
 # ---------------------------------------------------------------- PR files and memory
 
 
@@ -264,3 +391,113 @@ def test_memory_recall_prefers_similar_accepted_conversions(tmp_path):
     assert got["examples"][0]["spec"] == {"x": 1} and "keep descriptions short" in got["lessons"]
     assert Memory(tmp_path / "m.jsonl", enabled=False).recall("label", "x") == {"examples": [], "lessons": []}
     assert json.loads((tmp_path / "m.jsonl").read_text().splitlines()[0])["site_key"] == "a"
+
+
+def test_runner_runs_an_async_cascade(tmp_path):
+    """An awaited LLM call: rewritten to `await sie_client.alabel(...)`, run by the runner, metered."""
+    import os
+    os.environ.setdefault("SIE_API_KEY", "test")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    (repo / "router.py").write_text(
+        "from types import SimpleNamespace as N\n\n"
+        "class _C:\n"
+        "    async def create(self, **kw):\n"
+        "        return N(choices=[N(message=N(content='account'))], usage=None)\n\n"
+        "client = N(chat=N(completions=_C()))\n\n\n"
+        "async def route(body):\n"
+        "    resp = await client.chat.completions.create(model='fake', messages=[{'role': 'user', 'content': body}])\n"
+        "    return resp.choices[0].message.content.strip().lower()\n")
+    site = scan_path(repo, RULES["call_patterns"])[0][0]
+    ws = shadow.Workspace(repo, site, tmp_path / "cache.sqlite")
+    try:
+        fake = ws.root / "sie_sdk"
+        fake.mkdir()
+        (fake / "__init__.py").write_text(FAKE_SIE)
+        (fake / "types.py").write_text("class Item:\n    def __init__(self, text=None, id=None): self.text, self.id = text, id\n")
+        spec = {"kind": "label", "model": "fastino/GLiNER2.5-Decide", "text": "body", "instructions": "?",
+                "options": {"billing": "money", "bug": "broken"}, "reply_as": {"billing": "billing", "bug": "bug"},
+                "min_confidence": 0.8}
+        out = ws.run(spec, [{"id": "1", "args": {"body": "double charge"}},
+                            {"id": "2", "args": {"body": "maybe broken"}}], concurrency=2)
+    finally:
+        ws.close()
+    assert out["1"]["output"] == "billing" and out["1"]["credits"] == 2, out["1"]
+    assert out["2"]["output"] == "account" and out["2"]["raw"]["fallback"] is True, out["2"]
+
+
+# ---------------------------------------------------------------- the cascade inside run_site
+
+
+class _FakeWorkspace:
+    """Stands in for shadow.Workspace: the specialist is sure and right on most inputs, unsure and wrong on
+    inputs containing 'hard'. With min_confidence set it behaves like the real cascade code."""
+
+    def __init__(self, repo, site, cache_path, hard_conf=0.55):
+        self.hard_conf = hard_conf
+        self.runs = []
+
+    def run(self, spec, samples, concurrency=8, before_model=None):
+        self.runs.append((dict(spec), len(samples), before_model))
+        out = {}
+        for s in samples:
+            hard = "hard" in s["args"]["body"]
+            conf = self.hard_conf if hard else 0.97
+            choice = "bug" if hard else "billing"
+            raw = {"choice": choice, "probabilities": {choice: conf, "other": 1 - conf}}
+            output = choice
+            if spec.get("min_confidence") is not None and conf < spec["min_confidence"]:
+                output, raw = "billing", {**raw, "fallback": True}  # the original LLM's answer
+            out[s["id"]] = {"id": s["id"], "output": output, "error": None, "credits": 2 + (10 if raw.get("fallback") else 0),
+                            "calls": 1, "ms": 5.0, "raw": raw}
+        return out
+
+    def close(self):
+        pass
+
+
+def _run_site_offline(monkeypatch, tmp_path, sites, hard_every, hard_conf=0.55):
+    from tailorcut import escalate, pipeline, sie
+    site = sites["triage_ticket"]
+    rows = [{"id": f"r{i}", "args": {"body": "hard case" if i % hard_every == 0 else "double charge"},
+             "gold": "billing"} for i in range(200)]
+    before = {r["id"]: {"id": r["id"], "output": "billing", "error": None, "credits": 10, "calls": 1, "ms": 50.0,
+                        "raw": None} for r in rows}
+    spec = {"kind": "label", "model": "fastino/GLiNER2.5-Decide", "text": "body", "instructions": "?",
+            "options": {"billing": "money", "bug": "broken"}, "reply_as": {"billing": "billing", "bug": "bug"}}
+    fake = {}
+
+    def make_ws(*a, **k):
+        fake["ws"] = _FakeWorkspace(*a, hard_conf=hard_conf, **k)
+        return fake["ws"]
+
+    monkeypatch.setattr(sie, "check_budget", lambda floor: {"usd": 99.0})
+    monkeypatch.setattr(shadow, "run_before", lambda *a, **k: before)
+    monkeypatch.setattr(shadow, "Workspace", make_ws)
+    monkeypatch.setattr(convert, "llm_spec", lambda *a, **k: (dict(spec), [], "fake"))
+    monkeypatch.setattr(escalate, "escalate", lambda model, attempts, ctx, best, evaluate, workdir:
+                        {"best": best, "lesson": "", "attempts": 0, "log": []})
+    rules = {**RULES, "rewrite": {**RULES["rewrite"], "first_attempts": 1}}
+    opts = pipeline.Options(samples=rows, verbose=False)
+    run = pipeline.run_site(HELPDESK, site, classify(site, rules), rules, opts, Memory(None, enabled=False), tmp_path)
+    return run, fake["ws"]
+
+
+def test_run_site_migrates_as_a_cascade_when_the_full_swap_fails(monkeypatch, tmp_path, sites):
+    run, ws = _run_site_offline(monkeypatch, tmp_path, sites, hard_every=5)  # 20% hard: the swap is ~80%
+    assert run.status == "migrated", run.reason
+    assert run.reason.startswith("cascade:")
+    assert run.spec["min_confidence"] == pytest.approx(0.97)
+    assert run.cascade["held_out_share"] == pytest.approx(0.8, abs=0.08)
+    assert run.held_out_gate["passed"] is False  # the full swap was rejected first
+    assert shadow.deciding_gate(run.to_dict())["passed"] is True
+    assert ws.runs[-1][2] == RULES["before_model"]  # fallback calls go to the before model
+    assert "Confidence cascade" in pr.evidence_md(run.to_dict(), RULES)
+    ast.parse(rewrite.apply(source(sites["triage_ticket"]), sites["triage_ticket"], run.spec))
+
+
+def test_run_site_rejects_when_no_cutoff_separates_good_from_bad(monkeypatch, tmp_path, sites):
+    # the specialist is as sure on the inputs it gets wrong as on the rest: confidence tells nothing
+    run, _ = _run_site_offline(monkeypatch, tmp_path, sites, hard_every=5, hard_conf=0.97)
+    assert run.status == "rejected"
+    assert run.cascade["cutoff"] is None and "no confidence cutoff" in run.cascade["reason"]

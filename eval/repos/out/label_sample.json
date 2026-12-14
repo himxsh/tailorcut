@@ -1,0 +1,962 @@
+[
+ {
+  "id": "S000",
+  "style": "openai_chat",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/infrastructure/llm/structured_output_framework/litellm_instructor/llm/gemini/adapter.py",
+  "line": 183,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S001",
+  "style": "openai_chat",
+  "repo": "MemoriLabs_Memori",
+  "file": "examples/digitalocean/main.py",
+  "line": 44,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S002",
+  "style": "openai_chat",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_llm_apps/llm_apps_with_memory_tutorials/ai_arxiv_agent_memory/ai_arxiv_agent_memory.py",
+  "line": 49,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S003",
+  "style": "openai_chat",
+  "repo": "onyx-dot-app_onyx",
+  "file": "backend/scripts/test-openapi-key.py",
+  "line": 45,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S004",
+  "style": "openai_chat",
+  "repo": "Cinnamon_kotaemon",
+  "file": "libs/kotaemon/kotaemon/llms/chats/openai.py",
+  "line": 414,
+  "scanner_kind": null
+ },
+ {
+  "id": "S005",
+  "style": "openai_chat",
+  "repo": "khoj-ai_khoj",
+  "file": "src/khoj/processor/conversation/openai/utils.py",
+  "line": 215,
+  "scanner_kind": null
+ },
+ {
+  "id": "S006",
+  "style": "openai_chat",
+  "repo": "assafelovic_gpt-researcher",
+  "file": "evals/context_filter/judge.py",
+  "line": 37,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S007",
+  "style": "openai_chat",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_ai_agents/multi_agent_apps/agent_teams/llm_panel_agent_team/llm_panel_agent_team.py",
+  "line": 115,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S008",
+  "style": "openai_chat",
+  "repo": "binchenX_ta",
+  "file": "deep_search.py",
+  "line": 133,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S009",
+  "style": "openai_chat",
+  "repo": "MemoriLabs_Memori",
+  "file": "examples/sqlite/main.py",
+  "line": 30,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S010",
+  "style": "openai_chat",
+  "repo": "chenluQwQ_bilibili-ai-bot",
+  "file": "local-chat.py",
+  "line": 68,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S011",
+  "style": "openai_chat",
+  "repo": "binchenX_ta",
+  "file": "deep_search.py",
+  "line": 104,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S012",
+  "style": "openai_chat",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/integrations/azureopenai/llm.py",
+  "line": 125,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S013",
+  "style": "openai_chat",
+  "repo": "kongfoo-ai_KFM",
+  "file": "run.py",
+  "line": 151,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S014",
+  "style": "openai_chat",
+  "repo": "VivekNair2_Calling_Agent",
+  "file": "bolt_app/ai_analyzer.py",
+  "line": 84,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S015",
+  "style": "openai_chat",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/llms/minimax.py",
+  "line": 113,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S016",
+  "style": "openai_chat",
+  "repo": "fanyuantaier_wechatbot-new",
+  "file": "config_editor.py",
+  "line": 2523,
+  "scanner_kind": "label"
+ },
+ {
+  "id": "S017",
+  "style": "openai_chat",
+  "repo": "samarthaggarwal_always-on-debugger",
+  "file": "llm.py",
+  "line": 66,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S018",
+  "style": "openai_chat",
+  "repo": "MemoriLabs_Memori",
+  "file": "examples/postgres/main.py",
+  "line": 30,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S019",
+  "style": "openai_chat",
+  "repo": "Olney1_ChatGPT-OpenAI-Smart-Speaker",
+  "file": "pi.py",
+  "line": 288,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S020",
+  "style": "openai_chat",
+  "repo": "Usagi-org_ai-goofish-monitor",
+  "file": "src/services/ai_request_compat.py",
+  "line": 143,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S021",
+  "style": "openai_chat",
+  "repo": "VivekNair2_Calling_Agent",
+  "file": "db.py",
+  "line": 46,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S022",
+  "style": "openai_chat",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/llms/azure_openai_structured.py",
+  "line": 102,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S023",
+  "style": "openai_chat",
+  "repo": "Cinnamon_kotaemon",
+  "file": "libs/kotaemon/kotaemon/llms/chats/openai.py",
+  "line": 495,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S024",
+  "style": "openai_chat",
+  "repo": "AsyncFuncAI_deepwiki-open",
+  "file": "api/clients/dashscope.py",
+  "line": 541,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S025",
+  "style": "openai_chat",
+  "repo": "binchenX_ta",
+  "file": "proofread_mcp.py",
+  "line": 103,
+  "scanner_kind": "extract"
+ },
+ {
+  "id": "S026",
+  "style": "openai_chat",
+  "repo": "Olney1_ChatGPT-OpenAI-Smart-Speaker",
+  "file": "chat.py",
+  "line": 46,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S027",
+  "style": "openai_chat",
+  "repo": "chenluQwQ_bilibili-ai-bot",
+  "file": "local-chat.py",
+  "line": 664,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S028",
+  "style": "openai_chat",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_ai_agents/multi_agent_apps/ai_news_and_podcast_agents/beifong/utils/translate_podcast.py",
+  "line": 39,
+  "scanner_kind": "extract"
+ },
+ {
+  "id": "S029",
+  "style": "openai_chat",
+  "repo": "Cinnamon_kotaemon",
+  "file": "libs/kotaemon/kotaemon/llms/chats/openai.py",
+  "line": 338,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S030",
+  "style": "openai_chat",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/infrastructure/llm/structured_output_framework/litellm_instructor/llm/azure_openai/adapter.py",
+  "line": 208,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S031",
+  "style": "openai_chat",
+  "repo": "khoj-ai_khoj",
+  "file": "src/khoj/processor/operator/grounding_agent.py",
+  "line": 52,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S032",
+  "style": "openai_chat",
+  "repo": "funksoup_prompt-engineering-toolkit",
+  "file": "app.py",
+  "line": 63,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S033",
+  "style": "openai_chat",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/infrastructure/llm/structured_output_framework/litellm_instructor/llm/ollama/adapter.py",
+  "line": 157,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S034",
+  "style": "openai_chat",
+  "repo": "chenluQwQ_bilibili-ai-bot",
+  "file": "Proactive.py",
+  "line": 457,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S035",
+  "style": "openai_chat",
+  "repo": "nlr-ai_aider",
+  "file": "discussion_to_voice.py",
+  "line": 173,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S036",
+  "style": "openai_chat",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/legacy/openai/openai_chat.py",
+  "line": 69,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S037",
+  "style": "openai_chat",
+  "repo": "Olney1_ChatGPT-OpenAI-Smart-Speaker",
+  "file": "deprecated/smart_speaker.py",
+  "line": 170,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S038",
+  "style": "openai_chat",
+  "repo": "getzep_graphiti",
+  "file": "graphiti_core/cross_encoder/openai_reranker_client.py",
+  "line": 112,
+  "scanner_kind": "yes_no"
+ },
+ {
+  "id": "S039",
+  "style": "openai_chat",
+  "repo": "AsyncFuncAI_deepwiki-open",
+  "file": "api/clients/dashscope.py",
+  "line": 405,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S040",
+  "style": "anthropic",
+  "repo": "thundergolfer_private-evals",
+  "file": "llm.py",
+  "line": 46,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S041",
+  "style": "anthropic",
+  "repo": "AsyncFuncAI_deepwiki-open",
+  "file": "api/clients/anthropic.py",
+  "line": 176,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S042",
+  "style": "anthropic",
+  "repo": "topoteretes_cognee",
+  "file": "tools/describe_router_params.py",
+  "line": 405,
+  "scanner_kind": "label"
+ },
+ {
+  "id": "S043",
+  "style": "anthropic",
+  "repo": "samarthaggarwal_always-on-debugger",
+  "file": "llm.py",
+  "line": 131,
+  "scanner_kind": null
+ },
+ {
+  "id": "S044",
+  "style": "anthropic",
+  "repo": "arc53_DocsGPT",
+  "file": "docsgpt/llm/anthropic.py",
+  "line": 748,
+  "scanner_kind": "label"
+ },
+ {
+  "id": "S045",
+  "style": "anthropic",
+  "repo": "DurgaPrasad127_FMCG-AI-ASSISTANT",
+  "file": "llm.py",
+  "line": 92,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S046",
+  "style": "anthropic",
+  "repo": "getzep_graphiti",
+  "file": "graphiti_core/llm_client/anthropic_client.py",
+  "line": 207,
+  "scanner_kind": "label"
+ },
+ {
+  "id": "S047",
+  "style": "anthropic",
+  "repo": "shnkreddy98_postgres-agent",
+  "file": "llm.py",
+  "line": 21,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S048",
+  "style": "anthropic",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/legacy/anthropic/anthropic_chat.py",
+  "line": 72,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S049",
+  "style": "anthropic",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/llms/anthropic.py",
+  "line": 140,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S050",
+  "style": "anthropic",
+  "repo": "mikekuniavsky_synthetic-user-interviews",
+  "file": "api.py",
+  "line": 70,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S051",
+  "style": "anthropic",
+  "repo": "arc53_DocsGPT",
+  "file": "docsgpt/llm/anthropic.py",
+  "line": 708,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S052",
+  "style": "anthropic",
+  "repo": "BobZhang26_my-claude-devcon",
+  "file": "app.py",
+  "line": 8,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S053",
+  "style": "anthropic",
+  "repo": "onyx-dot-app_onyx",
+  "file": "examples/assistants-api/topics_analyzer.py",
+  "line": 82,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S054",
+  "style": "anthropic",
+  "repo": "topoteretes_cognee",
+  "file": "tools/fix_spec_extras.py",
+  "line": 141,
+  "scanner_kind": "label"
+ },
+ {
+  "id": "S055",
+  "style": "raw_http",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": "src/services/system_config_service.py",
+  "line": 5308,
+  "scanner_kind": null
+ },
+ {
+  "id": "S056",
+  "style": "raw_http",
+  "repo": "mikekuniavsky_synthetic-user-interviews",
+  "file": "api.py",
+  "line": 155,
+  "scanner_kind": null
+ },
+ {
+  "id": "S057",
+  "style": "raw_http",
+  "repo": "arc53_DocsGPT",
+  "file": "docsgpt/parser/file/ocr_parser.py",
+  "line": 98,
+  "scanner_kind": null
+ },
+ {
+  "id": "S058",
+  "style": "raw_http",
+  "repo": "onyx-dot-app_onyx",
+  "file": "tools/loadtest/mock_llm/app.py",
+  "line": 117,
+  "scanner_kind": null
+ },
+ {
+  "id": "S059",
+  "style": "raw_http",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/llms/sarvam.py",
+  "line": 45,
+  "scanner_kind": null
+ },
+ {
+  "id": "S060",
+  "style": "raw_http",
+  "repo": "irreg_native_tool_call_adapter",
+  "file": "app.py",
+  "line": 168,
+  "scanner_kind": null
+ },
+ {
+  "id": "S061",
+  "style": "raw_http",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_ai_agents/single_agent_apps/ai_consultant_agent/ai_consultant_agent.py",
+  "line": 201,
+  "scanner_kind": null
+ },
+ {
+  "id": "S062",
+  "style": "raw_http",
+  "repo": "kongfoo-ai_KFM",
+  "file": "data/internTA2_evaluation_utils.py",
+  "line": 92,
+  "scanner_kind": null
+ },
+ {
+  "id": "S063",
+  "style": "raw_http",
+  "repo": "HKUDS_LightRAG",
+  "file": "reproduce/batch_eval.py",
+  "line": 127,
+  "scanner_kind": null
+ },
+ {
+  "id": "S064",
+  "style": "raw_http",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": ".github/scripts/ai_review.py",
+  "line": 468,
+  "scanner_kind": null
+ },
+ {
+  "id": "S065",
+  "style": "raw_http",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": ".github/scripts/ai_review.py",
+  "line": 469,
+  "scanner_kind": null
+ },
+ {
+  "id": "S066",
+  "style": "raw_http",
+  "repo": "olweraltuve_LmStudioToCursor",
+  "file": "v1.py",
+  "line": 20,
+  "scanner_kind": null
+ },
+ {
+  "id": "S067",
+  "style": "raw_http",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/legacy/ZhipuAI/ZhipuAI_Chat.py",
+  "line": 19,
+  "scanner_kind": null
+ },
+ {
+  "id": "S068",
+  "style": "raw_http",
+  "repo": "Usagi-org_ai-goofish-monitor",
+  "file": "src/services/ai_request_compat.py",
+  "line": 30,
+  "scanner_kind": null
+ },
+ {
+  "id": "S069",
+  "style": "raw_http",
+  "repo": "liandu2024_DeepSeek2URL",
+  "file": "SF.py",
+  "line": 38,
+  "scanner_kind": null
+ },
+ {
+  "id": "S070",
+  "style": "langchain",
+  "repo": "ScrapeGraphAI_Scrapegraph-ai",
+  "file": "scrapegraphai/utils/code_error_correction.py",
+  "line": 180,
+  "scanner_kind": null
+ },
+ {
+  "id": "S071",
+  "style": "langchain",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "generative_ui_agents/generative-ui-starter-project/agent/src/a2ui_dynamic_schema.py",
+  "line": 75,
+  "scanner_kind": null
+ },
+ {
+  "id": "S072",
+  "style": "langchain",
+  "repo": "topoteretes_cognee",
+  "file": "evals/old/graphiti_01042025/hotpot_qa_graphiti.py",
+  "line": 93,
+  "scanner_kind": null
+ },
+ {
+  "id": "S073",
+  "style": "langchain",
+  "repo": "jiangnanboy_medical-diagnosis-assistant",
+  "file": "app.py",
+  "line": 300,
+  "scanner_kind": null
+ },
+ {
+  "id": "S074",
+  "style": "langchain",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_ai_agents/multi_agent_apps/ai_codebase_migration_agent/app.py",
+  "line": 568,
+  "scanner_kind": null
+ },
+ {
+  "id": "S075",
+  "style": "langchain",
+  "repo": "ScrapeGraphAI_Scrapegraph-ai",
+  "file": "scrapegraphai/nodes/generate_answer_node_k_level.py",
+  "line": 80,
+  "scanner_kind": null
+ },
+ {
+  "id": "S076",
+  "style": "langchain",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "rag_tutorials/corrective_rag/corrective_rag.py",
+  "line": 338,
+  "scanner_kind": null
+ },
+ {
+  "id": "S077",
+  "style": "langchain",
+  "repo": "ScrapeGraphAI_Scrapegraph-ai",
+  "file": "scrapegraphai/nodes/generate_code_node.py",
+  "line": 412,
+  "scanner_kind": null
+ },
+ {
+  "id": "S078",
+  "style": "langchain",
+  "repo": "bytedance_deer-flow",
+  "file": "backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/updater.py",
+  "line": 1854,
+  "scanner_kind": null
+ },
+ {
+  "id": "S079",
+  "style": "langchain",
+  "repo": "Olney1_ChatGPT-OpenAI-Smart-Speaker",
+  "file": "pi.py",
+  "line": 204,
+  "scanner_kind": null
+ },
+ {
+  "id": "S080",
+  "style": "langchain",
+  "repo": "bytedance_deer-flow",
+  "file": "backend/packages/harness/deerflow/runtime/goal.py",
+  "line": 544,
+  "scanner_kind": null
+ },
+ {
+  "id": "S081",
+  "style": "langchain",
+  "repo": "binchenX_ta",
+  "file": "aws_agent.py",
+  "line": 101,
+  "scanner_kind": null
+ },
+ {
+  "id": "S082",
+  "style": "langchain",
+  "repo": "bytedance_deer-flow",
+  "file": "backend/packages/harness/deerflow/agents/memory/backends/deermem/deermem/core/updater.py",
+  "line": 1666,
+  "scanner_kind": null
+ },
+ {
+  "id": "S083",
+  "style": "langchain",
+  "repo": "assafelovic_gpt-researcher",
+  "file": "gpt_researcher/utils/tools.py",
+  "line": 119,
+  "scanner_kind": null
+ },
+ {
+  "id": "S084",
+  "style": "langchain",
+  "repo": "topoteretes_cognee",
+  "file": "evals/old/hotpot_qa_24_2025/src/qa/qa_benchmark_graphiti.py",
+  "line": 122,
+  "scanner_kind": null
+ },
+ {
+  "id": "S085",
+  "style": "litellm",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/proxy/main.py",
+  "line": 107,
+  "scanner_kind": null
+ },
+ {
+  "id": "S086",
+  "style": "litellm",
+  "repo": "tom-doerr_path_scripts",
+  "file": "src/agent_main.py",
+  "line": 67,
+  "scanner_kind": null
+ },
+ {
+  "id": "S087",
+  "style": "litellm",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/eval_framework/locomo/dates.py",
+  "line": 81,
+  "scanner_kind": null
+ },
+ {
+  "id": "S088",
+  "style": "litellm",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": "src/storage.py",
+  "line": 838,
+  "scanner_kind": null
+ },
+ {
+  "id": "S089",
+  "style": "litellm",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/infrastructure/llm/streaming/stream_completion.py",
+  "line": 71,
+  "scanner_kind": null
+ },
+ {
+  "id": "S090",
+  "style": "litellm",
+  "repo": "topoteretes_cognee",
+  "file": "cognee/infrastructure/llm/structured_output_framework/litellm_native/native_adapter.py",
+  "line": 647,
+  "scanner_kind": null
+ },
+ {
+  "id": "S091",
+  "style": "litellm",
+  "repo": "nlr-ai_aider",
+  "file": "aider/aider/sendchat.py",
+  "line": 86,
+  "scanner_kind": null
+ },
+ {
+  "id": "S092",
+  "style": "litellm",
+  "repo": "TalkingDB_module-ttt",
+  "file": "app/core/llm.py",
+  "line": 109,
+  "scanner_kind": null
+ },
+ {
+  "id": "S093",
+  "style": "litellm",
+  "repo": "alievk_voi-server",
+  "file": "llm.py",
+  "line": 296,
+  "scanner_kind": null
+ },
+ {
+  "id": "S094",
+  "style": "litellm",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": "src/analyzer.py",
+  "line": 4262,
+  "scanner_kind": null
+ },
+ {
+  "id": "S095",
+  "style": "litellm",
+  "repo": "GVCLab_CutClaw",
+  "file": "src/Reviewer.py",
+  "line": 301,
+  "scanner_kind": null
+ },
+ {
+  "id": "S096",
+  "style": "litellm",
+  "repo": "tom-doerr_path_scripts",
+  "file": "src/agent_main.py",
+  "line": 51,
+  "scanner_kind": null
+ },
+ {
+  "id": "S097",
+  "style": "litellm",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": "src/config.py",
+  "line": 4518,
+  "scanner_kind": null
+ },
+ {
+  "id": "S098",
+  "style": "litellm",
+  "repo": "ngotrantronghieu_Computer-Autopilot",
+  "file": "core/core_api.py",
+  "line": 140,
+  "scanner_kind": null
+ },
+ {
+  "id": "S099",
+  "style": "litellm",
+  "repo": "Aider-AI_aider",
+  "file": "aider/coders/base_coder.py",
+  "line": 1373,
+  "scanner_kind": null
+ },
+ {
+  "id": "S100",
+  "style": "gemini",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "rag_tutorials/vision_rag/vision_rag.py",
+  "line": 367,
+  "scanner_kind": null
+ },
+ {
+  "id": "S101",
+  "style": "gemini",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "voice_ai_agents/insurance_claim_live_agent_team/live_demo/server.py",
+  "line": 725,
+  "scanner_kind": null
+ },
+ {
+  "id": "S102",
+  "style": "gemini",
+  "repo": "Shubhamsaboo_awesome-llm-apps",
+  "file": "advanced_ai_agents/multi_agent_apps/agent_teams/ai_vc_due_diligence_agent_team/tools.py",
+  "line": 244,
+  "scanner_kind": null
+ },
+ {
+  "id": "S103",
+  "style": "gemini",
+  "repo": "onyx-dot-app_onyx",
+  "file": "backend/onyx/image_gen/providers/vertex_img_gen.py",
+  "line": 181,
+  "scanner_kind": null
+ },
+ {
+  "id": "S104",
+  "style": "gemini",
+  "repo": "arc53_DocsGPT",
+  "file": "docsgpt/llm/google_ai.py",
+  "line": 752,
+  "scanner_kind": null
+ },
+ {
+  "id": "S105",
+  "style": "gemini",
+  "repo": "ZhuLinsen_daily_stock_analysis",
+  "file": ".github/scripts/ai_review.py",
+  "line": 421,
+  "scanner_kind": null
+ },
+ {
+  "id": "S106",
+  "style": "gemini",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/llms/gemini.py",
+  "line": 224,
+  "scanner_kind": null
+ },
+ {
+  "id": "S107",
+  "style": "gemini",
+  "repo": "AsyncFuncAI_deepwiki-open",
+  "file": "api/chat/_stream.py",
+  "line": 323,
+  "scanner_kind": null
+ },
+ {
+  "id": "S108",
+  "style": "gemini",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/integrations/google/gemini.py",
+  "line": 82,
+  "scanner_kind": null
+ },
+ {
+  "id": "S109",
+  "style": "gemini",
+  "repo": "khoj-ai_khoj",
+  "file": "src/khoj/processor/conversation/google/utils.py",
+  "line": 233,
+  "scanner_kind": null
+ },
+ {
+  "id": "S110",
+  "style": "openai_responses",
+  "repo": "khoj-ai_khoj",
+  "file": "src/khoj/processor/operator/operator_agent_openai.py",
+  "line": 218,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S111",
+  "style": "openai_responses",
+  "repo": "khoj-ai_khoj",
+  "file": "src/khoj/processor/conversation/openai/utils.py",
+  "line": 500,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S112",
+  "style": "openai_responses",
+  "repo": "vanna-ai_vanna",
+  "file": "src/vanna/integrations/openai/responses.py",
+  "line": 31,
+  "scanner_kind": "generate"
+ },
+ {
+  "id": "S113",
+  "style": "openai_responses",
+  "repo": "getzep_graphiti",
+  "file": "graphiti_core/llm_client/azure_openai_client.py",
+  "line": 87,
+  "scanner_kind": null
+ },
+ {
+  "id": "S114",
+  "style": "openai_responses",
+  "repo": "getzep_graphiti",
+  "file": "graphiti_core/llm_client/openai_client.py",
+  "line": 100,
+  "scanner_kind": null
+ },
+ {
+  "id": "S115",
+  "style": "embeddings",
+  "repo": "HKUDS_LightRAG",
+  "file": "examples/lightrag_azure_openai_demo.py",
+  "line": 66,
+  "scanner_kind": "embed"
+ },
+ {
+  "id": "S116",
+  "style": "embeddings",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/embeddings/azure_openai.py",
+  "line": 67,
+  "scanner_kind": "embed"
+ },
+ {
+  "id": "S117",
+  "style": "embeddings",
+  "repo": "chenluQwQ_bilibili-ai-bot",
+  "file": "local-chat.py",
+  "line": 215,
+  "scanner_kind": "embed"
+ },
+ {
+  "id": "S118",
+  "style": "embeddings",
+  "repo": "mem0ai_mem0",
+  "file": "mem0/embeddings/together.py",
+  "line": 30,
+  "scanner_kind": "embed"
+ },
+ {
+  "id": "S119",
+  "style": "embeddings",
+  "repo": "arc53_DocsGPT",
+  "file": "docsgpt/vectorstore/embeddings_openai.py",
+  "line": 72,
+  "scanner_kind": "embed"
+ }
+]

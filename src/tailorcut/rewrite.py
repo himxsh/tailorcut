@@ -21,16 +21,34 @@ HELPER_IMPORT = f"from {HELPER_PACKAGE} import sie_client"
 TEMPLATE = Path(__file__).resolve().parent / "templates" / "sie_client.py"
 
 
+UNREWRITABLE = {
+    "http": "a raw HTTP call to a chat endpoint: found and classified, but Tailorcut does not rewrite HTTP payloads yet",
+    "parsed": "the reply goes through a JSON/structured output parser: found and classified, but not rewritten yet",
+}
+
+
 def reply_shape(site: CallSite) -> str:
-    if site.sdk_call.endswith("messages.create"):
+    """What the code after the call expects back: the SDK's own reply object, plain text (a wrapper that returns
+    the reply's text, a LangChain chain ending in StrOutputParser) or a LangChain message with .content."""
+    shape = getattr(site, "shape", None)
+    if shape in UNREWRITABLE:
+        raise ValueError(UNREWRITABLE[shape])
+    if shape in ("text", "message"):
+        return shape
+    call = shape[4:] if shape and shape.startswith("sdk:") else site.sdk_call
+    if call.endswith("messages.create"):
         return "anthropic"
-    if site.sdk_call.endswith("responses.create"):
+    if call.endswith(("responses.create", "responses.parse")):
         return "openai_responses"
     return "openai_chat"
 
 
-def helper_call(spec: dict, site: CallSite, indent: str) -> str:
-    """The helper call that replaces the LLM call, formatted to sit at `indent`."""
+def helper_call(spec: dict, site: CallSite, indent: str, original: str | None = None, is_async: bool = False) -> str:
+    """The helper call that replaces the LLM call, formatted to sit at `indent`.
+
+    original: the LLM call's own source. With spec["min_confidence"] set (label and yes/no), it becomes the
+    cascade's fallback: `fallback=lambda: <original call>` runs only when the specialist is unsure.
+    is_async: the call is awaited, so the async twin of the helper is used."""
     kind = spec["kind"]
     inner = indent + "    "
     args: list[str] = []
@@ -44,6 +62,11 @@ def helper_call(spec: dict, site: CallSite, indent: str) -> str:
         if spec.get("positive") and spec.get("threshold") is not None:
             args.append(f"positive={spec['positive']!r}")
             args.append(f"threshold={round(float(spec['threshold']), 3)!r}")
+        if spec.get("min_confidence") is not None:
+            if not original:
+                raise ValueError("a cascade needs the original call as its fallback")
+            args.append(f"min_confidence={round(float(spec['min_confidence']), 4)!r}")
+            args.append(f"fallback=lambda: {original}")
     elif kind == "extract":
         fn = "extract"
         args.append(spec["text"])
@@ -66,7 +89,17 @@ def helper_call(spec: dict, site: CallSite, indent: str) -> str:
     if shape != "openai_chat":
         args.append(f"shape={shape!r}")
     body = "".join(f"{inner}{a},\n" for a in args)
-    return f"sie_client.{fn}(\n{body}{indent})"
+    return f"sie_client.{'a' if is_async else ''}{fn}(\n{body}{indent})"
+
+
+def is_awaited(source: str, site: CallSite) -> bool:
+    """Is the call at the site the operand of an `await`?"""
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Await) and isinstance(node.value, ast.Call) \
+                and node.value.lineno == site.line and node.value.col_offset == site.col:
+            return True
+    return False
 
 
 def _dict(d: dict, indent: str) -> str:
@@ -85,7 +118,8 @@ def apply(source: str, site: CallSite, spec: dict) -> str:
     end = sum(len(line) for line in lines[: site.end_line - 1]) + site.end_col
     first_line = lines[site.line - 1].decode("utf-8")
     indent = first_line[: len(first_line) - len(first_line.lstrip())]
-    new_call = helper_call(spec, site, indent).encode("utf-8")
+    original = data[start:end].decode("utf-8")
+    new_call = helper_call(spec, site, indent, original, is_awaited(source, site)).encode("utf-8")
     new = (data[:start] + new_call + data[end:]).decode("utf-8")
     new = add_import(new)
     ast.parse(new)  # never hand back a file that does not parse

@@ -1,0 +1,5 @@
+05:38:08 start: kind rank, pool 1800, 3 chunks x 160, eval 300
+05:55:49 naive on eval: agreement 0.809, acc 0.8464912280701754 -> 0.8508771929824561
+06:08:05 chunk 0: rejected, held-out 0.8121212121212121, eval 0.8131578947368421 (passed on eval: True)
+06:22:27 chunk 1: migrated, held-out 0.8327868852459017, eval 0.8280701754385965 (passed on eval: True)
+06:25:59 chunk 2: skipped, held-out None, eval None (passed on eval: None)

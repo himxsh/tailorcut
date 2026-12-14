@@ -63,6 +63,21 @@ def prompt_hint(prompt: str, hints: dict[str, list[str]]) -> str | None:
     return best if best and scores[best] > 0 else None
 
 
+# Words that ask the model to write the values itself. A span extractor can only copy text.
+WRITES = re.compile(r"\b(translat\w*|summar\w*|write|rewrit\w*|generate|compose|draft|describe|explain|"
+                    r"brainstorm\w*|paraphras\w*|fix\w*|repair\w*|reformat\w*)\b|总结|概括|摘要|翻译|生成|撰写|回复")
+# JSON fields the model writes rather than copies: a reply, a summary, a reason.
+WRITTEN_FIELDS = {"reply", "response", "answer", "summary", "explanation", "reasoning", "rationale", "comment",
+                  "feedback", "story", "impression", "advice", "suggestion", "critique", "translation"}
+WORDS = re.compile(r"[a-z]{3,}|[\u4e00-\u9fff]{2,}")
+
+
+def readable_prompt(site: CallSite) -> bool:
+    """Does the code show what the model is asked (any words outside the {placeholders})?"""
+    text = re.sub(r"\{[^{}]*\}", " ", (site.prompt or "") + " " + (site.system or "")).lower()
+    return bool(WORDS.search(text))
+
+
 def classify(site: CallSite, rules: dict) -> Classification:
     kinds = rules["kinds"]
     min_conf = float(rules.get("min_confidence", 0.6))
@@ -70,7 +85,14 @@ def classify(site: CallSite, rules: dict) -> Classification:
     hint = prompt_hint(site.prompt, rules.get("prompt_hints", {}))
     literals = [s.strip().lower() for s in u.compared_literals if s.strip()]
 
+    # A wrapper's caller, a LangChain chain or a raw HTTP call whose prompt the code does not show: what the
+    # reply is checked against is often plumbing (an error message, an action name), so it is not enough.
+    blind = site.api == "chat" and getattr(site, "via", "sdk") != "sdk" and not readable_prompt(site)
+
     def result(kind: str, confidence: float, reasons: list[str], **extra) -> Classification:
+        if blind and kind in ("label", "yes_no", "extract", "rank") and confidence >= min_conf:
+            confidence = min(confidence, 0.55)
+            reasons = reasons + ["the prompt is not visible here, so the task cannot be confirmed"]
         if kind != "generate" and confidence < min_conf:
             reasons = reasons + [f"confidence {confidence:.2f} is under {min_conf}: left alone until confirmed"]
             return Classification(site.id, "generate", confidence, None, reasons=reasons, needs_check=True, **extra)
@@ -95,12 +117,24 @@ def classify(site: CallSite, rules: dict) -> Classification:
             conf = 0.8
         return result("label", conf, reasons, labels=labels)
 
-    # 4. Parsed JSON read by key, or a JSON schema → extraction.
+    # 4. Parsed JSON read by key, or a JSON schema → extraction, unless the model is asked to write
+    #    the values (a summary, a translation): a span extractor can only copy text that is there.
     if (u.json_parsed and u.json_keys and not u.json_iterated) or site.schema_fields:
         fields = list(dict.fromkeys(site.schema_fields + u.json_keys))
         reasons = list(u.evidence)
         if site.response_format:
             reasons.append(f"response_format is {site.response_format}")
+        words = re.sub(r"\{[^{}]*\}", " ", site.prompt or "").lower()
+        if not re.search(r"[a-z]{3,}", words) and not site.schema_fields:
+            return result("extract", 0.55, reasons + ["the prompt is built elsewhere, so what the fields hold is unknown"],
+                          fields=fields)
+        if WRITES.search(words):
+            return Classification(site.id, "generate", 0.8, None, fields=fields, reasons=reasons + [
+                "the prompt asks the model to write the values (not copy them from the input): left alone"])
+        written = sorted({f.lower() for f in fields} & WRITTEN_FIELDS)
+        if written:
+            return Classification(site.id, "generate", 0.8, None, fields=fields, reasons=reasons + [
+                f"fields {written} are written by the model, not copied from the input: left alone"])
         return result("extract", 0.85, reasons, fields=fields)
 
     # 5. Parsed JSON used as a list → ranking, if the prompt talks about relevance.

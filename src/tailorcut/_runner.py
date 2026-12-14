@@ -9,7 +9,9 @@ Calls made through the Tailorcut helper are metered by the helper itself.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import inspect
 import json
 import sys
 import threading
@@ -57,6 +59,25 @@ def patch_openai(before_model: str | None) -> None:
     Completions.create = wrap(Completions.create, True)
     Embeddings.create = wrap(Embeddings.create, False)
 
+    try:
+        from openai.resources.chat.completions import AsyncCompletions
+    except ImportError:
+        return
+
+    def wrap_async(original):
+        async def create(self, *args, **kwargs):
+            if before_model and "/" not in str(kwargs.get("model", "/")):
+                kwargs["model"] = before_model
+            resp = await original(self, *args, **kwargs)
+            m = _meter()
+            m["credits"] += _credits(getattr(resp, "usage", None))
+            m["calls"] += 1
+            return resp
+
+        return create
+
+    AsyncCompletions.create = wrap_async(AsyncCompletions.create)
+
 
 def jsonable(value):
     if isinstance(value, (str, int, float, bool)) or value is None:
@@ -91,7 +112,10 @@ def main(job_path: str, out_path: str) -> int:
             helper.take_meter()
         start = time.perf_counter()
         try:
-            output, error = jsonable(fn(**sample["args"])), None
+            result = fn(**sample["args"])
+            if inspect.isawaitable(result):  # an async function: run it to completion on this thread
+                result = asyncio.run(result)
+            output, error = jsonable(result), None
         except Exception as exc:  # the app's own error: recorded, never fatal to the batch
             output, error = None, f"{type(exc).__name__}: {exc}"[:400]
             if job.get("traceback"):

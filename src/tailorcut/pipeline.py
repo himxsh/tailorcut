@@ -14,7 +14,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from tailorcut import convert, escalate, samples as samples_mod, shadow, sie
+from tailorcut import convert, escalate, rewrite, samples as samples_mod, shadow, sie
 from tailorcut.classify import Classification
 from tailorcut.memory import Memory
 from tailorcut.scan import CallSite
@@ -29,6 +29,7 @@ class Options:
     concurrency: int = 8
     seed: int = 7
     verbose: bool = True
+    samples: list[dict] | None = None  # use these rows instead of looking for or generating samples
 
 
 @dataclass
@@ -43,6 +44,7 @@ class SiteRun:
     spec: dict | None = None
     tune_gate: dict | None = None
     held_out_gate: dict | None = None
+    cascade: dict | None = None  # set when the full swap failed and a confidence cascade was tried
     credits: dict = field(default_factory=dict)
     seconds: float = 0.0
     files: dict = field(default_factory=dict)
@@ -87,6 +89,8 @@ def run_site(repo: Path, site: CallSite, cls: Classification, rules: dict, opts:
                                "reported, not rewritten")
     if not site.function:
         return done("skipped", "module-level call: nothing to run it through")
+    if site.shape in rewrite.UNREWRITABLE:
+        return done("skipped", rewrite.UNREWRITABLE[site.shape])
 
     floor = float(rules.get("budget", {}).get("stop_below_usd", 10))
     bal = sie.check_budget(floor)
@@ -97,7 +101,10 @@ def run_site(repo: Path, site: CallSite, cls: Classification, rules: dict, opts:
 
     # 1. samples
     sample_model = rules.get("samples", {}).get("model") or rules["rewrite"]["first_model"]
-    rows, source_kind = samples_mod.get_samples(repo, site, cls, func_src, opts.n_samples, sample_model, workdir)
+    if opts.samples is not None:
+        rows, source_kind = list(opts.samples), "given"
+    else:
+        rows, source_kind = samples_mod.get_samples(repo, site, cls, func_src, opts.n_samples, sample_model, workdir)
     tune, held = shadow.split(rows, opts.seed)
     run.samples = {"n": len(rows), "source": source_kind, "tune": len(tune), "held_out": len(held),
                    "with_gold": sum(r.get("gold") is not None for r in rows), "writer": sample_model}
@@ -227,6 +234,64 @@ def run_site(repo: Path, site: CallSite, cls: Classification, rules: dict, opts:
         if held_gate.passed:
             return done("migrated", f"held-out agreement {held_gate.agreement:.1%}, "
                                     f"{(c['saving'] or 0):.0%} fewer credits per call")
+
+        # 5. the full swap failed: can the specialist take the inputs it is sure about, and leave the rest
+        #    to the original call? The cutoff comes from the tune half; the held-out half runs the real cascade.
+        if opts.mode != "naive":
+            pick = shadow.pick_cutoff(cls.kind, spec, tune, before, after_tune, rules)
+            if pick is None:
+                run.cascade = {"tried": True, "cutoff": None,
+                               "reason": "no confidence cutoff clears the gate on the tune half while the specialist "
+                                         f"still answers at least {float((rules.get('cascade') or {}).get('min_share', .2)):.0%}"}
+            else:
+                c_spec = {**spec, "min_confidence": pick["cutoff"]}
+                sie.check_budget(floor)
+                after_c = ws.run(c_spec, held, opts.concurrency, before_model=rules["before_model"])
+                c_gate = shadow.gate(cls.kind, held, before, after_c, rules)
+                rows = [after_c.get(s["id"], {}) for s in held if not before[s["id"]].get("error")]
+                share = sum(1 for r in rows if not (r.get("raw") or {}).get("fallback")) / max(len(rows), 1)
+                run.cascade = {"tried": True, "cutoff": pick["cutoff"], "tune_share": pick["share"],
+                               "held_out_share": share, "gate": c_gate.to_dict()}
+                run.cascade["gate"]["records"] = [
+                    {"id": s["id"], "args": s["args"], "gold": s.get("gold"), "before": before[s["id"]].get("output"),
+                     "after": after_c.get(s["id"], {}).get("output"),
+                     "fallback": bool((after_c.get(s["id"], {}).get("raw") or {}).get("fallback"))}
+                    for s in held if not before[s["id"]].get("error")]
+                cc = c_gate.cost
+                _say(opts, f"  cascade: specialist answers when ≥ {pick['cutoff']:.2f} sure "
+                           f"({share:.0%} of held-out inputs), agreement {c_gate.agreement:.1%}"
+                           + (f" (forgiving correct {c_gate.adjusted_agreement:.1%})"
+                              if c_gate.adjusted_agreement is not None else "") + (" ✓" if c_gate.passed else ""))
+                if c_gate.passed:
+                    run.spec = c_spec
+                    return done("migrated", f"cascade: the specialist answers {share:.0%} of inputs (when at least "
+                                            f"{pick['cutoff']:.2f} sure) and the original call the rest; held-out "
+                                            f"agreement {c_gate.agreement:.1%}, {(cc['saving'] or 0):.0%} fewer "
+                                            f"credits per call")
+                return done("rejected", "; ".join(held_gate.reasons) + " | cascade at "
+                            f"{pick['cutoff']:.2f} ({share:.0%} of inputs): " + "; ".join(c_gate.reasons))
         return done("rejected", "; ".join(held_gate.reasons))
     finally:
         ws.close()
+
+
+def score_spec(repo: Path, site: CallSite, cls: Classification, rules: dict, spec: dict, rows: list[dict],
+               workdir: Path, concurrency: int = 8) -> dict:
+    """Score a frozen spec on new rows, with no conversion or tuning: does a gate decision made on a
+    small held-out half hold on data the spec never saw? Returns the gate result plus per-row records
+    (before, after, gold and the specialist's raw output, which carries its confidence)."""
+    cache = shadow.BeforeCache(workdir / "cache.sqlite")
+    before = shadow.run_before(repo, site, rows, cache, rules["before_model"], concurrency)
+    ws = shadow.Workspace(repo, site, workdir / "sie_cache.sqlite")
+    try:
+        after = ws.run(spec, rows, concurrency)
+    finally:
+        ws.close()
+    result = shadow.gate(cls.kind, rows, before, after, rules).to_dict()
+    result["records"] = [
+        {"id": r["id"], "gold": r.get("gold"), "before": before[r["id"]].get("output"),
+         "before_error": before[r["id"]].get("error"), "after": after.get(r["id"], {}).get("output"),
+         "after_error": after.get(r["id"], {}).get("error"), "raw": after.get(r["id"], {}).get("raw"),
+         "credits_before": before[r["id"]].get("credits"), "credits_after": after.get(r["id"], {}).get("credits")}
+        for r in rows]
+    return result
