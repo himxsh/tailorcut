@@ -42,6 +42,14 @@ uv run tailorcut report demo_apps/helpdesk_app            # summary table + HTML
 
 One SIE key runs everything: the agent, the sample generator, the models the calls move to, and the demo apps' original model. Tailorcut checks the balance before every stage and stops below `budget.stop_below_usd` in `rules.yaml`.
 
+### Run the website
+
+```bash
+uv run tailorcut serve --port 8000    # then open http://127.0.0.1:8000/
+```
+
+Paste a public `https://github.com/<owner>/<repo>` URL. The server shallow-clones it into a temp dir (60 s timeout, capped at 200 MB / 5000 `.py` files), parses the Python files with the offline scanner, and deletes the clone. Nothing from the repository is executed, imported or installed; git hooks and symlinks are disabled. No SIE key is needed. Results are cached in memory by repo and commit, and at most two scans run at once. API: `POST /api/scan {"repo": "..."}`.
+
 ## How it works
 
 ```mermaid

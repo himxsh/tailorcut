@@ -3,6 +3,7 @@
   tailorcut scan <path>      list LLM call sites and what each could move to (offline)
   tailorcut run <path>       scan, convert, gate and package one PR per call site that passes
   tailorcut report <path>    summarise the last run (terminal + static HTML)
+  tailorcut serve            web page: scan a public GitHub repo by URL (parse only, nothing is run)
 """
 
 from __future__ import annotations
@@ -139,6 +140,13 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    from tailorcut.web import serve
+
+    serve(args.host, args.port)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="tailorcut", description=__doc__)
     parser.add_argument("--rules", help="path to rules.yaml (default: ./rules.yaml, then the repo's)")
@@ -167,6 +175,11 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("path")
     rep.add_argument("--run", help="a run JSON file (default: <path>/.tailorcut/run.json)")
     rep.set_defaults(func=cmd_report)
+
+    srv = sub.add_parser("serve", help="serve the web page that scans a public GitHub repo by URL")
+    srv.add_argument("--host", default="127.0.0.1")
+    srv.add_argument("--port", type=int, default=8000)
+    srv.set_defaults(func=cmd_serve)
     args = parser.parse_args(argv)
     return args.func(args)
 
