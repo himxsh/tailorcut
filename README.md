@@ -1,5 +1,7 @@
 # Tailorcut
 
+<!-- mcp-name: io.github.himxsh/tailorcut -->
+
 **Moves your app's big-model LLM calls onto small specialist models, and ships only the swaps it can prove.**
 
 Most LLM calls in production aren't open-ended reasoning. They pick a label, answer yes or no, pull out fields or rank a list, and they pay big-model prices to do it. Tailorcut finds those calls, rewrites each one to run on a small model served by [SIE](https://superlinked.com/docs), and opens one pull request per call site with:
@@ -30,8 +32,9 @@ If a swap can't clear the gate, the code is left alone and the report says why.
 ## Install
 
 ```bash
-uvx --from git+https://github.com/himxsh/tailorcut tailorcut scan .   # run without installing
-pip install git+https://github.com/himxsh/tailorcut                    # or install the `tailorcut` command
+uvx tailorcut scan .      # run without installing (Python)
+npx tailorcut scan .      # same, from npm (needs uv)
+pip install tailorcut     # or install the `tailorcut` command
 ```
 
 `scan` is offline and needs no keys. `run` needs `SIE_API_KEY` in the environment or a `.env`.
@@ -41,8 +44,8 @@ pip install git+https://github.com/himxsh/tailorcut                    # or inst
 `tailorcut mcp` is an MCP server (stdio) with four tools: `scan_repo`, `explain_site` and `preview_rewrite` only parse files and are free; `run_gate` shadow-tests one call site on SIE, runs that function, and costs credits.
 
 ```bash
-claude mcp add tailorcut -- uvx --from git+https://github.com/himxsh/tailorcut tailorcut mcp
-# for run_gate: claude mcp add tailorcut -e SIE_API_KEY=... -- uvx --from git+https://github.com/himxsh/tailorcut tailorcut mcp
+claude mcp add tailorcut -- uvx tailorcut mcp
+# for run_gate: claude mcp add tailorcut -e SIE_API_KEY=... -- uvx tailorcut mcp
 ```
 
 Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`):
@@ -52,7 +55,7 @@ Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`):
   "mcpServers": {
     "tailorcut": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/himxsh/tailorcut", "tailorcut", "mcp"]
+      "args": ["tailorcut", "mcp"]
     }
   }
 }
@@ -77,7 +80,7 @@ One SIE key runs everything: the agent, the sample generator, the models the cal
 
 ### GitHub Action
 
-Run Tailorcut in your own CI, with your own secrets: your code and keys never leave your workflow run. Copy [`examples/workflows/tailorcut.yml`](examples/workflows/tailorcut.yml) to `.github/workflows/` and add a `SIE_API_KEY` repository secret:
+Run Tailorcut in your own CI, with your own secrets: your code and keys never leave your workflow run. Copy [`examples/workflows/tailorcut.yml`](https://github.com/himxsh/tailorcut/blob/main/examples/workflows/tailorcut.yml) to `.github/workflows/` and add a `SIE_API_KEY` repository secret:
 
 ```yaml
 on:
@@ -139,7 +142,7 @@ flowchart LR
 | embed | reported, not rewritten (needs re-indexing) |
 | generate | left alone |
 
-Every model, threshold and budget is set in [`rules.yaml`](rules.yaml).
+Every model, threshold and budget is set in [`rules.yaml`](https://github.com/himxsh/tailorcut/blob/main/rules.yaml).
 
 ## Results
 

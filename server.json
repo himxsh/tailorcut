@@ -1,0 +1,33 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.himxsh/tailorcut",
+  "title": "Tailorcut",
+  "description": "Find LLM calls that only label, check, extract or rank, and move them to small specialist models.",
+  "repository": { "url": "https://github.com/himxsh/tailorcut", "source": "github" },
+  "websiteUrl": "https://github.com/himxsh/tailorcut",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "tailorcut",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "environmentVariables": [
+        { "name": "SIE_API_KEY", "description": "Superlinked SIE key. Only needed for run_gate, which spends SIE credits.", "isRequired": false, "isSecret": true, "format": "string" }
+      ]
+    },
+    {
+      "registryType": "npm",
+      "identifier": "tailorcut",
+      "version": "0.1.0",
+      "runtimeHint": "npx",
+      "transport": { "type": "stdio" },
+      "packageArguments": [{ "type": "positional", "value": "mcp" }],
+      "environmentVariables": [
+        { "name": "SIE_API_KEY", "description": "Superlinked SIE key. Only needed for run_gate, which spends SIE credits.", "isRequired": false, "isSecret": true, "format": "string" }
+      ]
+    }
+  ]
+}

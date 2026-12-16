@@ -18,3 +18,4 @@ eval/bench/work/
 # Docs stay local: only READMEs are committed
 *.md
 !README.md
+!npm/README.md
