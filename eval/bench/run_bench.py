@@ -57,7 +57,7 @@ def plan_chunks(n_pool: int, chunks: int, size: int, eval_size: int, min_eval: i
 
 
 def run_task(name: str, n_chunks: int, size: int, eval_size: int, stop_below: float, concurrency: int,
-             only_chunks: list[int] | None) -> str:
+             only_chunks: list[int] | None, out_root: Path = OUT, retry_errors: bool = False) -> str:
     from tailorcut import convert, pipeline, sie
     from tailorcut.classify import classify
     from tailorcut.memory import Memory
@@ -72,7 +72,9 @@ def run_task(name: str, n_chunks: int, size: int, eval_size: int, stop_below: fl
     n_chunks, size, eval_size = plan_chunks(len(pool), n_chunks, size, eval_size)
     eval_rows = pool[n_chunks * size: n_chunks * size + eval_size]
     workdir = WORK / name
-    out_dir = OUT / name
+    if retry_errors:
+        drop_transient_errors(workdir / "cache.sqlite")
+    out_dir = out_root / name
     out_dir.mkdir(parents=True, exist_ok=True)
     log = out_dir / "log.txt"
 
@@ -125,6 +127,23 @@ def run_task(name: str, n_chunks: int, size: int, eval_size: int, stop_below: fl
     return f"{name}: done"
 
 
+TRANSIENT = ("Error code: 402", "Error code: 429", "Error code: 503")
+
+
+def drop_transient_errors(path: Path) -> int:
+    """The before cache keeps failed calls; drop the ones that failed for billing / rate / availability reasons."""
+    import sqlite3
+
+    if not path.exists():
+        return 0
+    conn = sqlite3.connect(path, timeout=60)
+    with conn:
+        n = sum(conn.execute("delete from before where result like ?", (f'%"error": "%{t}%',)).rowcount
+                for t in TRANSIENT)
+    conn.close()
+    return n
+
+
 _SITES = None
 
 
@@ -148,13 +167,16 @@ def main() -> int:
     ap.add_argument("--only-chunks", help="comma-separated chunk indexes to run (others skipped)")
     ap.add_argument("--jobs", type=int, default=4, help="tasks run in parallel")
     ap.add_argument("--concurrency", type=int, default=8, help="parallel calls per task")
+    ap.add_argument("--out", type=Path, default=OUT, help="output root (default eval/bench/out)")
+    ap.add_argument("--retry-errors", action="store_true",
+                    help="drop cached 402/429/503 failures of the original call so they are re-run")
     ap.add_argument("--stop-below", type=float, default=1.0, help="stop when the SIE balance falls below this (USD)")
     args = ap.parse_args()
     names = args.tasks or [t for t in TASKS if (DATA / t / "pool.jsonl").exists()]
     only = [int(x) for x in args.only_chunks.split(",")] if args.only_chunks else None
     with ProcessPoolExecutor(max_workers=args.jobs) as pool:
         futs = {pool.submit(run_task, n, args.chunks, args.chunk_size, args.eval_size, args.stop_below,
-                            args.concurrency, only): n for n in names}
+                            args.concurrency, only, args.out.resolve(), args.retry_errors): n for n in names}
         for fut in as_completed(futs):
             try:
                 print(fut.result(), flush=True)

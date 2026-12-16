@@ -4,30 +4,46 @@ Started by shadow.py as `python -m tailorcut._runner <job.json> <out.json>` with
 root as the working directory. Chat and embedding calls made through the OpenAI SDK are metered
 (SIE reports credits in each reply). A chat model name without a "/" (a hosted model's name)
 is sent to the "before" model on SIE instead, so a real repo's original prompt can be replayed.
-Calls made through the Tailorcut helper are metered by the helper itself.
+LangChain's ChatOpenAI goes through the same SDK classes, so it is metered and redirected too; ChatAnthropic
+(the Anthropic SDK) is not patched. Calls made through the Tailorcut helper are metered by the helper itself.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import importlib
 import inspect
 import json
 import sys
-import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-_local = threading.local()
+# Per thread (sync functions run in a thread pool) and per asyncio task (async functions all run on one
+# event loop, so an app's module-level async client is not used across closed loops).
+_meter_var: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tailorcut_meter", default=None)
 
 
 def _meter() -> dict:
-    m = getattr(_local, "m", None)
+    m = _meter_var.get()
     if m is None:
-        m = _local.m = {"credits": 0.0, "calls": 0}
+        m = {"credits": 0.0, "calls": 0}
+        _meter_var.set(m)
     return m
+
+
+def _usage(resp, kwargs: dict):
+    """The reply's usage. LangChain's ChatOpenAI calls `create` through `with_raw_response`, which hands back
+    the raw HTTP response: parse it (the SDK caches the parsed reply, so the caller's own parse() is free)."""
+    usage = getattr(resp, "usage", None)
+    if usage is None and not kwargs.get("stream") and hasattr(resp, "parse") and hasattr(resp, "http_response"):
+        try:
+            usage = getattr(resp.parse(), "usage", None)
+        except Exception:
+            usage = None
+    return usage
 
 
 def _credits(usage) -> float:
@@ -50,7 +66,7 @@ def patch_openai(before_model: str | None) -> None:
                 kwargs["model"] = before_model
             resp = original(self, *args, **kwargs)
             m = _meter()
-            m["credits"] += _credits(getattr(resp, "usage", None))
+            m["credits"] += _credits(_usage(resp, kwargs))
             m["calls"] += 1
             return resp
 
@@ -70,7 +86,7 @@ def patch_openai(before_model: str | None) -> None:
                 kwargs["model"] = before_model
             resp = await original(self, *args, **kwargs)
             m = _meter()
-            m["credits"] += _credits(getattr(resp, "usage", None))
+            m["credits"] += _credits(_usage(resp, kwargs))
             m["calls"] += 1
             return resp
 
@@ -106,21 +122,20 @@ def main(job_path: str, out_path: str) -> int:
     except ImportError:
         helper = None
 
-    def run_one(sample: dict) -> dict:
-        _local.m = {"credits": 0.0, "calls": 0}
+    def start() -> float:
+        _meter_var.set({"credits": 0.0, "calls": 0})
         if helper:
             helper.take_meter()
-        start = time.perf_counter()
-        try:
-            result = fn(**sample["args"])
-            if inspect.isawaitable(result):  # an async function: run it to completion on this thread
-                result = asyncio.run(result)
-            output, error = jsonable(result), None
-        except Exception as exc:  # the app's own error: recorded, never fatal to the batch
-            output, error = None, f"{type(exc).__name__}: {exc}"[:400]
-            if job.get("traceback"):
-                error += "\n" + traceback.format_exc()[-800:]
-        ms = (time.perf_counter() - start) * 1000
+        return time.perf_counter()
+
+    def error_of(exc: Exception) -> str:  # the app's own error: recorded, never fatal to the batch
+        error = f"{type(exc).__name__}: {exc}"[:400]
+        if job.get("traceback"):
+            error += "\n" + traceback.format_exc()[-800:]
+        return error
+
+    def finish(sample: dict, output, error, started: float) -> dict:
+        ms = (time.perf_counter() - started) * 1000
         m = _meter()
         raw = None
         if helper:
@@ -131,8 +146,35 @@ def main(job_path: str, out_path: str) -> int:
         return {"id": sample["id"], "output": output, "error": error, "credits": m["credits"],
                 "calls": m["calls"], "ms": round(ms, 1), "raw": raw}
 
-    with ThreadPoolExecutor(max_workers=int(job.get("concurrency", 8))) as pool:
-        results = list(pool.map(run_one, job["samples"]))
+    def run_one(sample: dict) -> dict:
+        started = start()
+        try:
+            result = fn(**sample["args"])
+            if inspect.isawaitable(result):  # a sync function that hands back an awaitable
+                result = asyncio.run(result)
+            output, error = jsonable(result), None
+        except Exception as exc:
+            output, error = None, error_of(exc)
+        return finish(sample, output, error, started)
+
+    async def run_one_async(sample: dict, sem: asyncio.Semaphore) -> dict:
+        async with sem:  # each gathered call is its own task, with its own copy of the meters
+            started = start()
+            try:
+                output, error = jsonable(await fn(**sample["args"])), None
+            except Exception as exc:
+                output, error = None, error_of(exc)
+            return finish(sample, output, error, started)
+
+    async def run_all_async() -> list[dict]:
+        sem = asyncio.Semaphore(int(job.get("concurrency", 8)))
+        return list(await asyncio.gather(*(run_one_async(s, sem) for s in job["samples"])))
+
+    if inspect.iscoroutinefunction(inspect.unwrap(fn)):
+        results = asyncio.run(run_all_async())
+    else:
+        with ThreadPoolExecutor(max_workers=int(job.get("concurrency", 8))) as pool:
+            results = list(pool.map(run_one, job["samples"]))
     Path(out_path).write_text(json.dumps(results), encoding="utf-8")
     return 0
 

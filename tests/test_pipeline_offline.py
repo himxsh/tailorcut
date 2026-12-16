@@ -501,3 +501,93 @@ def test_run_site_rejects_when_no_cutoff_separates_good_from_bad(monkeypatch, tm
     run, _ = _run_site_offline(monkeypatch, tmp_path, sites, hard_every=5, hard_conf=0.97)
     assert run.status == "rejected"
     assert run.cascade["cutoff"] is None and "no confidence cutoff" in run.cascade["reason"]
+
+
+LOOP_BOUND_APP = (
+    "import asyncio\n"
+    "from types import SimpleNamespace as N\n\n"
+    "class _C:\n"
+    "    loop = None\n"
+    "    async def create(self, **kw):\n"
+    "        # like httpx's pooled connections: bound to the first event loop that used it\n"
+    "        loop = asyncio.get_running_loop()\n"
+    "        if _C.loop is None:\n"
+    "            _C.loop = loop\n"
+    "        if loop is not _C.loop:\n"
+    "            raise RuntimeError('Event loop is closed')\n"
+    "        await asyncio.sleep(0.01)\n"
+    "        return N(choices=[N(message=N(content='account'))], usage=None)\n\n"
+    "_client = None\n\n"
+    "def client():\n"
+    "    global _client\n"
+    "    if _client is None:\n"
+    "        _client = N(chat=N(completions=_C()))\n"
+    "    return _client\n\n\n"
+    "async def route(body):\n"
+    "    resp = await client().chat.completions.create(model='fake', messages=[{'role': 'user', 'content': body}])\n"
+    "    return resp.choices[0].message.content.strip().lower()\n")
+
+
+def test_runner_keeps_one_event_loop_for_a_module_level_async_client(tmp_path):
+    """A lazily created async client (AsyncOpenAI) breaks if every sample gets its own asyncio.run loop.
+    The runner runs all samples of an async function on one loop, and each task keeps its own meter."""
+    import os
+    os.environ.setdefault("SIE_API_KEY", "test")
+    repo = tmp_path / "app"
+    repo.mkdir()
+    (repo / "router.py").write_text(LOOP_BOUND_APP)
+    rows = [{"id": str(i), "args": {"body": ("maybe " if i % 3 == 0 else "") + f"charge {i}"}} for i in range(9)]
+    before = shadow.run_function(repo, "router", "route", rows, before_model=None, concurrency=4)
+    assert [r["error"] for r in before] == [None] * 9 and {r["output"] for r in before} == {"account"}
+
+    site = scan_path(repo, RULES["call_patterns"])[0][0]
+    ws = shadow.Workspace(repo, site, None)
+    try:
+        fake = ws.root / "sie_sdk"
+        fake.mkdir()
+        (fake / "__init__.py").write_text(FAKE_SIE)
+        (fake / "types.py").write_text("class Item:\n    def __init__(self, text=None, id=None): self.text, self.id = text, id\n")
+        spec = {"kind": "label", "model": "fastino/GLiNER2.5-Decide", "text": "body", "instructions": "?",
+                "options": {"billing": "money", "bug": "broken"}, "reply_as": {"billing": "billing", "bug": "bug"},
+                "min_confidence": 0.8}
+        assert "await sie_client.alabel(" in rewrite.apply(ws.original, site, spec)
+        out = ws.run(spec, rows, concurrency=4)
+    finally:
+        ws.close()
+    for r in rows:
+        got = out[r["id"]]
+        assert got["error"] is None and got["calls"] == 1 and got["credits"] == 2, got  # no meter leaks between tasks
+        unsure = r["args"]["body"].startswith("maybe")
+        assert got["output"] == ("account" if unsure else "billing"), got
+        assert bool(got["raw"].get("fallback")) is unsure, got
+
+
+CHATOPENAI_APP = (
+    "import json\n"
+    "import httpx\n"
+    "from langchain_core.output_parsers import StrOutputParser\n"
+    "from langchain_core.prompts import PromptTemplate\n"
+    "from langchain_openai import ChatOpenAI\n\n"
+    "def _reply(request):\n"
+    "    model = json.loads(request.content)['model']\n"
+    "    return httpx.Response(200, json={'id': 'x', 'object': 'chat.completion', 'created': 0, 'model': model,\n"
+    "        'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': model}}],\n"
+    "        'usage': {'prompt_tokens': 3, 'completion_tokens': 1, 'total_tokens': 4, 'credits_charged': 7}})\n\n"
+    "def grade(question):\n"
+    "    llm = ChatOpenAI(model='gpt-4o-mini', api_key='x', base_url='http://sie.test/v1',\n"
+    "                     http_client=httpx.Client(transport=httpx.MockTransport(_reply)))\n"
+    "    chain = PromptTemplate.from_template('Relevant? yes or no: {q}') | llm | StrOutputParser()\n"
+    "    return chain.invoke({'q': question})\n")
+
+
+def test_runner_meters_and_redirects_langchain_chatopenai(tmp_path):
+    """ChatOpenAI calls `create` through with_raw_response: the runner must still read the credits and send a
+    hosted model name to the before model."""
+    pytest.importorskip("langchain_openai")
+    import os
+    os.environ.setdefault("SIE_API_KEY", "test")
+    (tmp_path / "lc_app.py").write_text(CHATOPENAI_APP)
+    out = shadow.run_function(tmp_path, "lc_app", "grade", [{"id": "1", "args": {"question": "q"}}],
+                              before_model="org/before-model", concurrency=1)
+    assert out[0]["error"] is None and out[0]["output"] == "org/before-model", out[0]
+    assert out[0]["calls"] == 1 and out[0]["credits"] == 7, out[0]

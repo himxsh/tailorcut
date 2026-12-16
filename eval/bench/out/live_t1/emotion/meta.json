@@ -1,0 +1,31 @@
+{
+ "task": "emotion",
+ "kind": "label",
+ "classification": {
+  "site_id": "benchapp/emotion.py::detect_emotion:8",
+  "kind": "label",
+  "confidence": 0.9,
+  "target_model": "fastino/GLiNER2.5-Decide",
+  "labels": [
+   "sadness",
+   "joy",
+   "love",
+   "anger",
+   "fear",
+   "surprise"
+  ],
+  "fields": [],
+  "reasons": [
+   "reply text is returned (line 16)",
+   "reply is checked against LABELS = ['anger', 'fear', 'joy', 'love', 'sadness', 'surprise']",
+   "reply text is normalised with .lower(), .strip()"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1799,
+ "chunks": 3,
+ "chunk_size": 160,
+ "eval_size": 1000,
+ "dataset": "dair-ai/emotion"
+}

@@ -1,0 +1,36 @@
+{
+ "task": "support_category",
+ "kind": "label",
+ "classification": {
+  "site_id": "benchapp/support_category.py::support_category:8",
+  "kind": "label",
+  "confidence": 0.9,
+  "target_model": "fastino/GLiNER2.5-Decide",
+  "labels": [
+   "account",
+   "cancel",
+   "contact",
+   "delivery",
+   "feedback",
+   "invoice",
+   "order",
+   "payment",
+   "refund",
+   "shipping",
+   "subscription"
+  ],
+  "fields": [],
+  "reasons": [
+   "reply text is returned (line 16)",
+   "reply is checked against LABELS = ['account', 'cancel', 'contact', 'delivery', 'feedback', 'invoice', 'order', 'payment', 'refund', 'shipping', 'subscription']",
+   "reply text is normalised with .lower(), .strip()"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1800,
+ "chunks": 1,
+ "chunk_size": 320,
+ "eval_size": 1000,
+ "dataset": "bitext/Bitext-customer-support-llm-chatbot-training-dataset"
+}

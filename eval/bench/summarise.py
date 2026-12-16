@@ -113,6 +113,14 @@ def task_summary(task_dir: Path) -> dict | None:
 
 
 def main() -> None:
+    import argparse
+
+    global OUT, RESULTS
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", type=Path, default=OUT, help="output root to read (default eval/bench/out)")
+    ap.add_argument("--results", type=Path, default=None, help="where to write (default eval/bench/results.md)")
+    args = ap.parse_args()
+    OUT, RESULTS = args.out, args.results or (RESULTS if args.out == OUT else args.out / "results.md")
     tasks = [s for d in sorted(OUT.iterdir()) if d.is_dir() and (s := task_summary(d))]
     L = ["# Real-data benchmark: does the gate make the right call?", "",
          "Each task is a small app in `eval/bench/app` with one LLM call (DeepSeek V4.1 Flash on SIE). Public "

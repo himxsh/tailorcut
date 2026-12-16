@@ -1,0 +1,5 @@
+21:12:01 start: kind label, pool 1800, 3 chunks x 160, eval 1000
+21:12:36 naive on eval: agreement 0.398, acc 0.22997416020671835 -> 0.20155038759689922
+21:15:09 chunk 0: rejected, held-out 0.5454545454545454, eval 0.603359173126615 (passed on eval: False)
+21:18:52 chunk 1: rejected, held-out 0.5925925925925926, eval 0.6925064599483204 (passed on eval: False)
+21:21:12 chunk 2: rejected, held-out 0.5230769230769231, eval 0.39018087855297157 (passed on eval: False)

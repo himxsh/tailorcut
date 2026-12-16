@@ -1,0 +1,25 @@
+{
+ "task": "stackoverflow_dups",
+ "kind": "rank",
+ "classification": {
+  "site_id": "benchapp/stackoverflow_dups.py::find_similar_questions:9",
+  "kind": "rank",
+  "confidence": 0.8,
+  "target_model": "Qwen/Qwen3-Reranker-4B",
+  "labels": [],
+  "fields": [],
+  "reasons": [
+   "reply is parsed with json.loads",
+   "reply text is returned (line 21)",
+   "parsed reply is used as a list (iterated or sliced)",
+   "prompt asks for a relevance ranking"
+  ],
+  "needs_check": false,
+  "migrate": true
+ },
+ "pool": 1800,
+ "chunks": 1,
+ "chunk_size": 160,
+ "eval_size": 200,
+ "dataset": "mteb/stackoverflowdupquestions-reranking"
+}

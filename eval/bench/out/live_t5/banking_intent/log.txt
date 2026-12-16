@@ -1,0 +1,2 @@
+21:12:43 start: kind label, pool 1800, 3 chunks x 160, eval 1000
+21:3x killed by agent: GLiNER2.5-Decide accepts at most 64 options, banking_intent has 77; RequestError retried 5x per row -> timeout

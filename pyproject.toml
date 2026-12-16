@@ -18,7 +18,10 @@ dependencies = [
 tailorcut = "tailorcut.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "langchain-openai>=1.8.10",
+    "pytest>=8.0",
+]
 
 [build-system]
 requires = ["hatchling"]

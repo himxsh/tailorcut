@@ -1,0 +1,2 @@
+21:31:54 start: kind rank, pool 1800, 3 chunks x 160, eval 300
+21:31:56 chunk 2: skipped, held-out None, eval None (passed on eval: None)

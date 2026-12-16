@@ -15,13 +15,15 @@ import os
 import re
 import sqlite3
 import threading
+from contextvars import ContextVar
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, Iterable
 
 _client = None
 _lock = threading.Lock()
-_local = threading.local()
+# Per thread and per asyncio task: concurrent awaited calls on one event loop each keep their own meter.
+_meter: ContextVar[dict | None] = ContextVar("tailorcut_sie_meter", default=None)
 
 
 def _sie():
@@ -40,18 +42,18 @@ def _sie():
 
 
 def take_meter() -> dict:
-    """Credits, calls and the last raw model output on this thread since the last take_meter()."""
-    meter = getattr(_local, "meter", None) or {"credits": 0.0, "calls": 0, "raw": None}
-    _local.meter = {"credits": 0.0, "calls": 0, "raw": None}
+    """Credits, calls and the last raw model output on this thread (or asyncio task) since the last take_meter()."""
+    meter = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
+    _meter.set({"credits": 0.0, "calls": 0, "raw": None})
     return meter
 
 
 def _record(credits: float, raw: Any) -> None:
-    meter = getattr(_local, "meter", None) or {"credits": 0.0, "calls": 0, "raw": None}
+    meter = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
     meter["credits"] += credits
     meter["calls"] += 1
     meter["raw"] = raw
-    _local.meter = meter
+    _meter.set(meter)
 
 
 def _cache():
@@ -138,7 +140,7 @@ def _confidence(probabilities: dict, positive: str | None, threshold: float | No
 
 
 def _fell_back() -> None:
-    meter = getattr(_local, "meter", None)
+    meter = _meter.get()
     if meter is not None and isinstance(meter.get("raw"), dict):
         meter["raw"] = {**meter["raw"], "fallback": True}
 
@@ -302,11 +304,11 @@ async def _in_thread(fn, *args, **kwargs):
         return result, take_meter()
 
     result, meter = await asyncio.to_thread(call)
-    mine = getattr(_local, "meter", None) or {"credits": 0.0, "calls": 0, "raw": None}
+    mine = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
     mine["credits"] += meter["credits"]
     mine["calls"] += meter["calls"]
     mine["raw"] = meter["raw"] if meter["raw"] is not None else mine["raw"]
-    _local.meter = mine
+    _meter.set(mine)
     return result
 
 
