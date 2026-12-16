@@ -1,0 +1,106 @@
+name: Tailorcut
+description: >-
+  Find the LLM calls in your Python code that a small specialist model can do, shadow-test each swap on
+  held-out samples, and open a pull request for the ones that pass. Runs in your CI with your secrets.
+author: himxsh
+branding:
+  icon: scissors
+  color: green
+
+inputs:
+  mode:
+    description: "scan = report only, no keys needed; gate = shadow-test and gate on SIE (needs sie-api-key); pr = gate, then open a pull request with the rewrites that passed"
+    required: false
+    default: scan
+  paths:
+    description: "Directories (or .py files, scan mode) in your repository to look at, separated by spaces, commas or newlines"
+    required: false
+    default: "."
+  rules:
+    description: "Path to a rules.yaml in your repository. Empty = the rules.yaml bundled with the action"
+    required: false
+    default: ""
+  sie-api-key:
+    description: "Superlinked SIE API key (gate and pr modes). Pass it from a repository secret"
+    required: false
+    default: ""
+  llm-api-key:
+    description: "Optional and currently unused: Tailorcut replays the original call on SIE (rules.yaml before_model), so only sie-api-key is needed. Reserved for apps whose original model must be called directly"
+    required: false
+    default: ""
+  samples:
+    description: "Samples per call site (split in half: tune / held-out). Empty = rules.yaml gate.samples_per_site"
+    required: false
+    default: ""
+  github-token:
+    description: "Token used to push the branch and open the pull request (pr mode). Needs contents: write and pull-requests: write"
+    required: false
+    default: ${{ github.token }}
+  base-branch:
+    description: "Branch the pull request targets. Empty = the branch the workflow ran on"
+    required: false
+    default: ""
+  python-version:
+    description: "Python used to run Tailorcut and import your code"
+    required: false
+    default: "3.12"
+  extra-deps:
+    description: "Extra pip arguments installed next to Tailorcut so your functions import, e.g. `-r requirements.txt` or `-e .`"
+    required: false
+    default: ""
+
+outputs:
+  sites-found:
+    description: "LLM call sites found"
+    value: ${{ steps.tailorcut.outputs.sites-found }}
+  convertible:
+    description: "Call sites that could move to a specialist model"
+    value: ${{ steps.tailorcut.outputs.convertible }}
+  migrated:
+    description: "Call sites that passed the gate (0 in scan mode)"
+    value: ${{ steps.tailorcut.outputs.migrated }}
+  pr-url:
+    description: "The pull request opened (pr mode; empty when nothing passed)"
+    value: ${{ steps.tailorcut.outputs.pr-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Install uv
+      uses: astral-sh/setup-uv@v6
+      with:
+        enable-cache: false
+
+    - name: Install Tailorcut
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        UV_PROJECT: ${{ github.action_path }}
+        UV_PYTHON: ${{ inputs.python-version }}
+        EXTRA_DEPS: ${{ inputs.extra-deps }}
+      run: |
+        uv sync --frozen --no-dev --project "$UV_PROJECT"
+        if [ -n "$EXTRA_DEPS" ]; then
+          # word-split on purpose: EXTRA_DEPS is a list of pip arguments
+          uv pip install --python "$UV_PROJECT/.venv" $EXTRA_DEPS
+        fi
+
+    - name: Run Tailorcut
+      id: tailorcut
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        UV_PROJECT: ${{ github.action_path }}
+        TAILORCUT_MODE: ${{ inputs.mode }}
+        TAILORCUT_PATHS: ${{ inputs.paths }}
+        TAILORCUT_RULES: ${{ inputs.rules }}
+        TAILORCUT_SAMPLES: ${{ inputs.samples }}
+        SIE_API_KEY: ${{ inputs.sie-api-key }}
+        TAILORCUT_LLM_API_KEY: ${{ inputs.llm-api-key }}
+        TAILORCUT_GITHUB_TOKEN: ${{ inputs.github-token }}
+        TAILORCUT_BASE_BRANCH: ${{ inputs.base-branch }}
+        TAILORCUT_HOME: ${{ runner.temp }}/tailorcut-home
+      run: |
+        # a rules path is relative to the user's repository; empty falls back to the bundled rules.yaml
+        if [ -z "$TAILORCUT_RULES" ]; then export TAILORCUT_RULES="$UV_PROJECT/rules.yaml"; fi
+        "$UV_PROJECT/.venv/bin/tailorcut" ci

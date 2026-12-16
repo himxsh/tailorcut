@@ -1,0 +1,50 @@
+# Copy to .github/workflows/tailorcut.yml in your repository.
+# Add a repository secret SIE_API_KEY (Settings > Secrets and variables > Actions).
+# Your code and your keys stay in your own CI run.
+name: Tailorcut
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "scan (report only), gate (shadow-test), or pr (gate + open a PR)"
+        default: pr
+        type: choice
+        options: [scan, gate, pr]
+  schedule:
+    - cron: "0 6 * * 1"  # Mondays 06:00 UTC
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: tailorcut
+  cancel-in-progress: false
+
+jobs:
+  tailorcut:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Tailorcut
+        id: tailorcut
+        uses: himxsh/tailorcut@v1
+        with:
+          mode: ${{ inputs.mode || 'pr' }}
+          paths: .
+          sie-api-key: ${{ secrets.SIE_API_KEY }}
+          llm-api-key: ${{ secrets.LLM_API_KEY }}  # optional; not used by the current gate
+          samples: "160"
+          # extra-deps: "-r requirements.txt"       # so Tailorcut can import your functions
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Result
+        run: |
+          echo "call sites: ${{ steps.tailorcut.outputs.sites-found }}"
+          echo "convertible: ${{ steps.tailorcut.outputs.convertible }}"
+          echo "migrated: ${{ steps.tailorcut.outputs.migrated }}"
+          echo "pull request: ${{ steps.tailorcut.outputs.pr-url }}"

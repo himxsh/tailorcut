@@ -42,6 +42,32 @@ uv run tailorcut report demo_apps/helpdesk_app            # summary table + HTML
 
 One SIE key runs everything: the agent, the sample generator, the models the calls move to, and the demo apps' original model. Tailorcut checks the balance before every stage and stops below `budget.stop_below_usd` in `rules.yaml`.
 
+### GitHub Action
+
+Run Tailorcut in your own CI, with your own secrets: your code and keys never leave your workflow run. Copy [`examples/workflows/tailorcut.yml`](examples/workflows/tailorcut.yml) to `.github/workflows/` and add a `SIE_API_KEY` repository secret:
+
+```yaml
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  tailorcut:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: himxsh/tailorcut@v1
+        with:
+          mode: pr                      # scan | gate | pr
+          sie-api-key: ${{ secrets.SIE_API_KEY }}
+          # extra-deps: "-r requirements.txt"   # so your functions import
+```
+
+`scan` lists call sites and needs no keys. `gate` shadow-tests and gates each convertible site on SIE. `pr` also commits every rewrite that passed to `tailorcut/convert-<short-sha>` and opens one pull request with the evidence. Other inputs: `paths`, `rules`, `samples`, `base-branch`, `github-token`. Outputs: `sites-found`, `convertible`, `migrated`, `pr-url`. A report goes to the job summary; the step fails only on real errors, never because nothing converted.
+
 ### Run the website
 
 ```bash
@@ -127,7 +153,8 @@ With an SIE key, `uv run python eval/run_eval.py --samples 160` reruns the full 
 ## Project layout
 
 ```
-src/tailorcut/      scan, classify, samples, shadow, convert, escalate, rewrite, pr, report, cli
+src/tailorcut/      scan, classify, samples, shadow, convert, escalate, rewrite, pr, report, cli, ci
+action.yml          the GitHub Action (runs `tailorcut ci`); example workflow in examples/workflows/
 demo_apps/          helpdesk_app and invoice_app: one call site of each kind, plus a hard one
 eval/               expected kinds, eval runner, results, raw runs, real-data run
 tests/              offline tests

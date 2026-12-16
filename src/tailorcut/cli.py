@@ -4,6 +4,7 @@
   tailorcut run <path>       scan, convert, gate and package one PR per call site that passes
   tailorcut report <path>    summarise the last run (terminal + static HTML)
   tailorcut serve            web page: scan a public GitHub repo by URL (parse only, nothing is run)
+  tailorcut ci               what the GitHub Action runs: --mode scan | gate | pr
 """
 
 from __future__ import annotations
@@ -180,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
     srv.add_argument("--host", default="127.0.0.1")
     srv.add_argument("--port", type=int, default=8000)
     srv.set_defaults(func=cmd_serve)
+
+    from tailorcut import ci
+
+    ci.add_parser(sub)
     args = parser.parse_args(argv)
     return args.func(args)
 
