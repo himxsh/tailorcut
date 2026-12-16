@@ -5,11 +5,16 @@
 Serves web/ at / and POST /api/scan {"repo": "https://github.com/owner/name"}. The repository is
 shallow-cloned into a fresh temp dir, its .py files are parsed with the scanner (never executed,
 imported, installed or built), and the temp dir is always deleted. Standard library only.
+
+GET /api/site?repo=owner/name&sha=<commit>&id=<site id> returns one call site's detail (code around
+the call, the classifier's reasoning, and a before/after preview of the rewrite) from the scan cache.
+Everything in it is captured while the checkout still exists; nothing is read from disk afterwards.
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -20,10 +25,14 @@ import threading
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
-from tailorcut.classify import classify
+from tailorcut import rewrite
+from tailorcut.ci import convertible
+from tailorcut.classify import Classification, classify
 from tailorcut.config import load_rules
-from tailorcut.scan import SKIP_DIRS, scan_path
+from tailorcut.convert import naive_spec
+from tailorcut.scan import SKIP_DIRS, CallSite, scan_path
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 CLONE_TIMEOUT = 60
@@ -31,6 +40,12 @@ MAX_BYTES = 200 * 1024 * 1024
 MAX_PY_FILES = 5000
 MAX_BODY = 4096
 MAX_CONCURRENT = 2
+SNIPPET_CONTEXT = 6       # lines of code shown above and below a call
+MAX_SNIPPET_LINES = 40
+MAX_LINE_CHARS = 240
+MAX_PREVIEW_LINES = 60
+MAX_TEXT = 1500           # prompt / system text in a detail
+CUTOFF_SENTINEL = 0.4242  # stands in for the cascade cutoff the gate picks; shown as CUTOFF
 
 _REPO_URL = re.compile(
     r"^https://github\.com/(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?P<name>[A-Za-z0-9._-]{1,100}?)(?:\.git)?/?"
@@ -118,22 +133,123 @@ def _is_test(path: str) -> bool:
     return any(p in ("tests", "test", "testing") for p in parts) or Path(path).name.startswith("test_")
 
 
-def scan_dir(root: Path, rules: dict) -> tuple[list[dict], list[str]]:
-    """Scan and classify a checkout with the existing scanner. Parses only; nothing from it is run."""
+def _clip(text: str | None, limit: int = MAX_TEXT) -> str | None:
+    if text is None:
+        return None
+    return text if len(text) <= limit else text[: limit - 1] + "\u2026"
+
+
+def _line(text: str) -> str:
+    text = text.rstrip("\r\n")
+    return text if len(text) <= MAX_LINE_CHARS else text[: MAX_LINE_CHARS - 1] + "\u2026"
+
+
+def snippet(source: str, site: CallSite) -> dict:
+    """The call plus SNIPPET_CONTEXT lines either side (a long call is cut to MAX_SNIPPET_LINES)."""
+    lines = source.splitlines()
+    start = max(1, site.line - SNIPPET_CONTEXT)
+    end = min(len(lines), max(site.end_line, site.line) + SNIPPET_CONTEXT)
+    end = min(end, start + MAX_SNIPPET_LINES - 1)
+    return {"start": start, "lines": [_line(t) for t in lines[start - 1:end]],
+            "call": [site.line, min(site.end_line, end)], "truncated": end < max(site.end_line, site.line)}
+
+
+def movable_if(site: CallSite, cls: Classification, status: str, rules: dict) -> str | None:
+    """For a site that stays put: what would have to be true for Tailorcut to move it."""
+    if status == "convertible":
+        return None
+    if status == "skipped":
+        return "Calls in test files are skipped. The same call in application code would be considered."
+    if cls.kind != "generate" and rules["kinds"][cls.kind].get("needs_reindex"):
+        return ("An embedding swap changes every stored vector, so Tailorcut reports it and leaves it to you: "
+                "re-embed the index with the new model, then switch the call.")
+    if site.shape in rewrite.UNREWRITABLE:
+        if site.shape == "http":
+            return "Call the model through the OpenAI or Anthropic SDK instead of a raw HTTP request; SDK calls can be rewritten."
+        return ("Read the reply's text and parse it yourself (json.loads on the message content) instead of a "
+                "structured-output parser; that shape can be rewritten.")
+    if cls.migrate and not site.function:
+        return "Move the call into a function. The rewrite needs the function's arguments as the text to judge."
+    if cls.needs_check:
+        return ("The code needs to show what the reply is used for: compare it with a fixed set of answers "
+                "(reply == \"spam\"), read named keys from parsed JSON, or rank a list. A prompt hint alone is never "
+                "enough; with an SIE key, a GLiNER2.5-Decide pass can confirm it instead.")
+    if any("written by the model" in r or "write the values" in r for r in cls.reasons):
+        return ("Only fields copied from the input can move to an extractor. If the model writes them (a summary, "
+                "a reply), the call is generation and stays on the LLM.")
+    return ("Nothing: open-ended text stays on a general model. If the reply is really one of a few fixed answers, "
+            "make that visible in code by comparing it with those answers, and Tailorcut will pick it up.")
+
+
+def rewrite_preview(source: str, site: CallSite, cls: Classification, rules: dict) -> dict | None:
+    """Before/after of the call's lines with the existing rewrite code (spec copied from the code, no model)."""
+    try:
+        spec = naive_spec(source, site, cls, rules)
+        if cls.kind in ("label", "yes_no"):
+            spec["min_confidence"] = CUTOFF_SENTINEL
+        data = source.encode("utf-8")
+        lines = data.splitlines(keepends=True)
+        first, last = lines[site.line - 1], lines[site.end_line - 1]
+        indent_text = first.decode("utf-8")
+        indent = indent_text[: len(indent_text) - len(indent_text.lstrip())]
+        start = sum(len(x) for x in lines[: site.line - 1]) + site.col
+        end = sum(len(x) for x in lines[: site.end_line - 1]) + site.end_col
+        original = data[start:end].decode("utf-8")
+        call = rewrite.helper_call(spec, site, indent, original, rewrite.is_awaited(source, site))
+        before = b"".join(lines[site.line - 1:site.end_line]).decode("utf-8")
+        after = first[: site.col].decode("utf-8") + call + last[site.end_col:].decode("utf-8")
+        ast_check = data[:start] + call.encode("utf-8") + data[end:]
+        ast.parse(ast_check.decode("utf-8"))  # the rewritten file must still parse (parsed only, never run)
+    except Exception:  # noqa: BLE001 - a preview is optional; the site still shows
+        return None
+    after = after.replace(f"min_confidence={CUTOFF_SENTINEL!r}", "min_confidence=CUTOFF")
+    b, a = before.splitlines(), after.splitlines()
+    return {"start": site.line, "before": [_line(t) for t in b[:MAX_PREVIEW_LINES]],
+            "after": [_line(t) for t in a[:MAX_PREVIEW_LINES]],
+            "truncated": len(b) > MAX_PREVIEW_LINES or len(a) > MAX_PREVIEW_LINES,
+            "import": rewrite.HELPER_IMPORT, "cascade": "min_confidence" in spec}
+
+
+def scan_dir(root: Path, rules: dict) -> tuple[list[dict], list[str], dict[str, dict]]:
+    """Scan and classify a checkout with the existing scanner. Parses only; nothing from it is run.
+
+    Returns the list rows, parse errors, and each site's detail keyed by id (read while the checkout exists)."""
     sites, errors = scan_path(root, rules["call_patterns"])
-    out = []
+    out, details, sources, seen = [], {}, {}, {}
     for s in sites:
         c = classify(s, rules)
         if _is_test(s.file):
             status, reason = "skipped", "in a test file"
-        elif c.migrate:
-            status = "convertible"
-            reason = f"can move to {c.target_model}" + (f": {c.reasons[0]}" if c.reasons else "")
-        else:
+        elif not c.migrate:
             status, reason = "held", c.reasons[-1] if c.reasons else "left alone"
-        out.append({"path": s.file, "line": s.line, "function": s.function, "task": c.kind, "via": s.via,
-                    "status": status, "reason": reason, "confidence": round(c.confidence, 2)})
-    return out, errors
+        else:
+            ok, why = convertible(s, c, rules)
+            if ok:
+                status = "convertible"
+                reason = f"can move to {c.target_model}" + (f": {c.reasons[0]}" if c.reasons else "")
+            else:
+                status, reason = "held", why
+        n = seen[s.id] = seen.get(s.id, 0) + 1
+        sid = s.id if n == 1 else f"{s.id}#{n}"
+        out.append({"id": sid, "path": s.file, "line": s.line, "function": s.function, "task": c.kind, "via": s.via,
+                    "status": status, "reason": reason, "confidence": round(c.confidence, 2),
+                    "target_model": c.target_model})
+        if s.file not in sources:
+            try:
+                sources[s.file] = (root / s.file).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                sources[s.file] = None
+        src = sources[s.file]
+        details[sid] = {
+            **out[-1], "end_line": s.end_line, "api": s.api, "sdk_call": _clip(s.sdk_call, 200), "model": s.model,
+            "needs_check": c.needs_check, "reasons": c.reasons,
+            "labels": c.labels, "fields": c.fields or s.schema_fields, "prompt": _clip(s.prompt),
+            "system": _clip(s.system), "response_format": s.response_format,
+            "snippet": snippet(src, s) if src else None,
+            "rewrite": rewrite_preview(src, s, c, rules) if src and status == "convertible" else None,
+            "movable_if": movable_if(s, c, status, rules),
+        }
+    return out, errors, details
 
 
 def build_response(repo: str, sha: str, files_scanned: int, sites: list[dict], errors: list[str]) -> dict:
@@ -150,6 +266,7 @@ class Scanner:
         self.rules = rules or load_rules()
         self.slots = threading.BoundedSemaphore(max_concurrent)
         self.cache: dict[tuple[str, str], dict] = {}
+        self.details: dict[tuple[str, str], dict[str, dict]] = {}
         self.lock = threading.Lock()
         self.clone_fn, self.head_fn, self.tmp_root = clone_fn, head_fn, tmp_root
 
@@ -166,17 +283,37 @@ class Scanner:
                 checkout = tmp / "repo"
                 sha = self.clone_fn(repo, checkout)
                 files = check_size(checkout)
-                sites, errors = scan_dir(checkout, self.rules)
+                sites, errors, details = scan_dir(checkout, self.rules)
                 result = build_response(repo, sha, files, sites, errors)
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
             with self.lock:
-                if len(self.cache) > 256:
+                if len(self.cache) > 128:
                     self.cache.clear()
+                    self.details.clear()
                 self.cache[(repo, sha)] = result
+                self.details[(repo, sha)] = details
             return {**result, "cached": False}
         finally:
             self.slots.release()
+
+    def site(self, raw_repo: object, sha: object, site_id: object) -> dict:
+        """One site's detail from a scan still in the cache. 404 when it is not (the page offers a re-scan)."""
+        if isinstance(raw_repo, str) and re.fullmatch(r"[A-Za-z0-9][\w.-]*/[\w.-]+", raw_repo.strip()):
+            raw_repo = "https://github.com/" + raw_repo.strip()
+        repo = normalize_repo(raw_repo)
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ScanError("sha must be a 40-character commit id")
+        if not isinstance(site_id, str) or not site_id or len(site_id) > 600:
+            raise ScanError("id must name a call site from the scan")
+        with self.lock:
+            details = self.details.get((repo, sha))
+        if details is None:
+            raise ScanError("this scan is no longer in memory; scan the repository again", HTTPStatus.NOT_FOUND)
+        if site_id not in details:
+            raise ScanError("no call site with that id in this scan", HTTPStatus.NOT_FOUND)
+        return {"repo": repo, "commit": sha, "min_confidence": float(self.rules.get("min_confidence", 0.6)),
+                "site": details[site_id]}
 
 
 STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
@@ -204,6 +341,14 @@ def make_handler(scanner: Scanner, web_dir: Path = WEB_DIR):
 
         def do_GET(self) -> None:  # noqa: N802
             path = self.path.split("?", 1)[0].split("#", 1)[0]
+            if path == "/api/site":
+                try:
+                    q = parse_qs(urlsplit(self.path).query, max_num_fields=10)
+                    return self._json(200, scanner.site(*((q.get(k) or [None])[0] for k in ("repo", "sha", "id"))))
+                except ScanError as exc:
+                    return self._json(int(exc.status), {"error": str(exc), "not_cached": exc.status == 404 and "memory" in str(exc)})
+                except ValueError:
+                    return self._json(400, {"error": "bad query string"})
             rel = "index.html" if path in ("", "/") else path.lstrip("/")
             target = (web_dir / rel).resolve()
             if not target.is_relative_to(web_dir) or not target.is_file() or target.suffix not in STATIC_TYPES:

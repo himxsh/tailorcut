@@ -4,6 +4,7 @@ import json
 import shutil
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -163,3 +164,89 @@ def test_http_endpoint(server):
     assert _post(server, json.dumps({"repo": "https://evil.com/a/b"}).encode())[0] == 400
     assert _post(server, b"not json")[0] == 400
     assert _post(server, b"[1]")[0] == 400
+
+
+def test_scan_rows_carry_ids_and_targets(tmp_path):
+    scanner = web.Scanner(RULES, clone_fn=_fake_clone([]), head_fn=lambda url: None, tmp_root=str(tmp_path))
+    out = scanner.scan("https://github.com/owner/name")
+    ids = [s["id"] for s in out["sites"]]
+    assert len(set(ids)) == len(ids)
+    spam = next(s for s in out["sites"] if s["path"] == "app/llm.py" and s["function"] == "is_spam")
+    assert spam["target_model"] and spam["id"] == "app/llm.py::is_spam:6"
+    # the list stays lean: code and previews only come from /api/site
+    assert not {"snippet", "rewrite", "prompt"} & set(spam)
+
+
+def test_site_detail_from_cache(tmp_path):
+    scanner = web.Scanner(RULES, clone_fn=_fake_clone([]), head_fn=lambda url: None, tmp_root=str(tmp_path))
+    scanner.scan("https://github.com/owner/name")
+    assert list(tmp_path.iterdir()) == []  # detail was captured before the checkout was deleted
+
+    d = scanner.site("owner/name", "a" * 40, "app/llm.py::is_spam:6")["site"]
+    assert d["status"] == "convertible" and d["function"] == "is_spam" and d["task"] == "yes_no"
+    assert d["target_model"] == RULES["kinds"]["yes_no"]["target_model"]
+    assert d["reasons"] and "{text}" in d["prompt"] and d["labels"] == ["yes"]
+    snip = d["snippet"]
+    assert snip["call"] == [6, 6] and snip["start"] == 1
+    assert "client.chat.completions.create" in snip["lines"][6 - snip["start"]]
+    rw = d["rewrite"]
+    assert rw["before"][0].lstrip().startswith("r = client.chat.completions.create(")
+    after = "\n".join(rw["after"])
+    assert "sie_client.label(" in after and "min_confidence=CUTOFF" in after
+    assert "fallback=lambda: client.chat.completions.create(" in after
+    assert rw["import"] == "from _tailorcut import sie_client" and rw["cascade"] is True
+    assert d["movable_if"] is None
+
+    held = scanner.site("https://github.com/owner/name", "a" * 40, "app/llm.py::write_poem:10")["site"]
+    assert held["status"] == "held" and held["rewrite"] is None and held["movable_if"]
+    skipped = scanner.site("owner/name", "a" * 40, "tests/test_llm.py::is_spam:6")["site"]
+    assert skipped["status"] == "skipped" and skipped["rewrite"] is None and "test" in skipped["movable_if"]
+
+
+def test_site_detail_errors(tmp_path):
+    scanner = web.Scanner(RULES, clone_fn=_fake_clone([]), head_fn=lambda url: None, tmp_root=str(tmp_path))
+    with pytest.raises(web.ScanError) as exc:
+        scanner.site("owner/name", "a" * 40, "app/llm.py::is_spam:6")
+    assert exc.value.status == 404  # not scanned yet
+    scanner.scan("https://github.com/owner/name")
+    for args, status in [(("owner/name", "a" * 40, "nope"), 404), (("owner/name", "xyz", "x"), 400),
+                         (("evil.com/a/b/c", "a" * 40, "x"), 400), (("owner/name", "a" * 40, ""), 400),
+                         (("owner/name", "b" * 40, "app/llm.py::is_spam:6"), 404)]:
+        with pytest.raises(web.ScanError) as exc:
+            scanner.site(*args)
+        assert exc.value.status == status
+
+
+def test_movable_if_and_snippet_limits(tmp_path, monkeypatch):
+    long_call = "def ask(text):\n    r = client.chat.completions.create(\n" + "".join(
+        f"        # pad {i}\n" for i in range(80)) + "        model='gpt-4o', messages=[])\n    return r\n"
+    monkeypatch.setattr(web, "MAX_SNIPPET_LINES", 20)
+
+    def clone(url, dest):
+        dest.mkdir(parents=True)
+        (dest / "a.py").write_text("from openai import OpenAI\nclient = OpenAI()\n" + long_call)
+        return "c" * 40
+
+    scanner = web.Scanner(RULES, clone_fn=clone, head_fn=lambda url: None, tmp_root=str(tmp_path))
+    site = scanner.scan("https://github.com/o/r")["sites"][0]
+    d = scanner.site("o/r", "c" * 40, site["id"])["site"]
+    assert len(d["snippet"]["lines"]) <= 20 and d["snippet"]["truncated"] is True
+
+
+def _get(url):
+    try:
+        with urllib.request.urlopen(url) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read())
+
+
+def test_http_site_endpoint(server):
+    status, data = _get(server + "/api/site?repo=owner/name&sha=" + "a" * 40 + "&id=x")
+    assert status == 404 and data["not_cached"] is True
+    status, scan = _post(server, json.dumps({"repo": "https://github.com/owner/name"}).encode())
+    sid = next(s["id"] for s in scan["sites"] if s["status"] == "convertible")
+    q = urllib.parse.urlencode({"repo": "owner/name", "sha": scan["commit"], "id": sid})
+    status, data = _get(server + "/api/site?" + q)
+    assert status == 200 and data["site"]["id"] == sid and data["site"]["rewrite"]["after"]
+    assert _get(server + "/api/site?repo=owner/name&sha=bad&id=x")[0] == 400

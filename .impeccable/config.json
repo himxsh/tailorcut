@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "web/site.html"
+        ],
+        "createdAt": "2026-12-16T15:30:52.101Z",
+        "reason": "Not a marquee: a 1px loading indicator that sweeps only while a scan is loading, then is removed"
+      }
+    ]
+  }
+}

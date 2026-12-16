@@ -1,5 +1,6 @@
 // Scan a public GitHub repo by URL: posts to /api/scan (tailorcut serve) and renders the call sites.
 // Contract with index.html: form#scan-form, input#repo-input, container#scan-results (hidden until used).
+// Each result links to site.html?repo=owner/name&sha=<commit>&id=<site id> (served by GET /api/site).
 (function () {
   'use strict';
 
@@ -8,6 +9,24 @@
     if (cls) node.className = cls;
     if (text != null) node.textContent = String(text);
     return node;
+  }
+
+  function arrow() {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'scan-go');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var path = document.createElementNS(ns, 'path');
+    path.setAttribute('d', 'M4 10h11M11 5.5 15.5 10 11 14.5');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.5');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.append(path);
+    return svg;
   }
 
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
@@ -25,15 +44,24 @@
     var nodes = [el('p', 'scan-summary', text)];
     if (sites.length) {
       var list = el('ul', 'scan-list');
+      var repo = String(data.repo || '').replace(/^https:\/\/github\.com\//, '');
       sites.forEach(function (site) {
         var li = el('li', 'scan-item');
         li.setAttribute('data-status', site.status || '');
-        li.append(
+        var link = el('a', 'scan-link');
+        link.href = 'site.html?' + new URLSearchParams({ repo: repo, sha: data.commit || '', id: site.id || '' }).toString();
+        var where = site.path + ':' + site.line + (site.function ? ' · ' + site.function + '()' : '');
+        link.setAttribute('aria-label', where + ', ' + site.task + ', ' + site.status + '. Open details');
+        var status = el('span', 'scan-status', site.status);
+        status.setAttribute('data-status', site.status || '');
+        link.append(
           el('span', 'scan-path', site.path + ':' + site.line),
           el('span', 'scan-task', site.task),
-          el('span', 'scan-status', site.status),
+          status,
+          arrow(),
           el('span', 'scan-reason', site.reason)
         );
+        li.append(link);
         list.append(li);
       });
       nodes.push(list);
@@ -85,6 +113,14 @@
         })
         .finally(function () { busy = false; });
     });
+
+    // Coming back from a call's detail page: index.html?repo=owner/name re-runs that scan (served from the cache).
+    var again = new URLSearchParams(location.search).get('repo');
+    if (again && !input.value) {
+      input.value = /^(https:\/\/)?github\.com\//.test(again) ? again : 'github.com/' + again;
+      if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event('submit', { cancelable: true }));
+      results.scrollIntoView({ block: 'start' });
+    }
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

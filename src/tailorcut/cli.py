@@ -5,21 +5,34 @@
   tailorcut report <path>    summarise the last run (terminal + static HTML)
   tailorcut serve            web page: scan a public GitHub repo by URL (parse only, nothing is run)
   tailorcut ci               what the GitHub Action runs: --mode scan | gate | pr
+  tailorcut mcp              MCP server on stdio, for Claude Code / Cursor
+
+scan, serve and mcp need no keys. run, and ci in gate/pr mode, need SIE_API_KEY (env or .env).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
 
+from tailorcut import config
 from tailorcut.classify import classify
 from tailorcut.config import load_rules
 from tailorcut.scan import scan_path
+
+PACKAGED_RULES = Path(__file__).resolve().parent / "rules.yaml"  # put in the wheel by pyproject.toml
+
+
+def use_packaged_rules() -> None:
+    """Installed from a wheel there is no repo checkout: fall back to the rules.yaml shipped in the package."""
+    if not config.REPO_RULES.is_file() and PACKAGED_RULES.is_file():
+        config.REPO_RULES = PACKAGED_RULES
 
 
 def cmd_scan(args: argparse.Namespace) -> int:
@@ -148,17 +161,37 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from tailorcut import mcp_server
+
+    if args.rules:
+        os.environ["TAILORCUT_RULES"] = str(Path(args.rules).resolve())
+    mcp_server.main()
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="tailorcut", description=__doc__)
-    parser.add_argument("--rules", help="path to rules.yaml (default: ./rules.yaml, then the repo's)")
-    sub = parser.add_subparsers(dest="command", required=True)
-    scan = sub.add_parser("scan", help="find LLM call sites and classify them")
+    use_packaged_rules()
+    raw = argparse.RawDescriptionHelpFormatter
+    parser = argparse.ArgumentParser(prog="tailorcut", description=__doc__, formatter_class=raw)
+    parser.add_argument("--rules", help="path to rules.yaml (default: ./rules.yaml, then the bundled one)")
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    scan = sub.add_parser(
+        "scan", help="find LLM call sites and classify them (offline, no keys)", formatter_class=raw,
+        description="Parse every .py file under PATH (nothing is imported or run), find LLM calls and classify\n"
+                    "each one: label, yes_no, extract, rank, embed or generate. Prints a table with the specialist\n"
+                    "model each could move to and writes JSON to <path>/.tailorcut/scan.json.")
     scan.add_argument("path", help="a project directory or a single .py file")
     scan.add_argument("--out", help="where to write the JSON report (default: <path>/.tailorcut/scan.json)")
     scan.set_defaults(func=cmd_scan)
 
-    run = sub.add_parser("run", help="convert, gate and package a PR for every call site that passes")
-    run.add_argument("path")
+    run = sub.add_parser(
+        "run", help="convert, gate and package a PR for every call site that passes (needs SIE_API_KEY)",
+        formatter_class=raw,
+        description="For every convertible call site: build sample inputs, run the original function on them,\n"
+                    "convert the call to a specialist model on SIE, and gate it on held-out samples. Sites that\n"
+                    "pass get a PR bundle under <workdir>/prs/. Spends SIE credits; stops below the budget floor.")
+    run.add_argument("path", help="the project directory")
     run.add_argument("--samples", type=int, help="samples per call site (default: rules.yaml gate.samples_per_site)")
     run.add_argument("--mode", choices=["full", "naive", "escalation_only"], default="full",
                      help="full (default); naive and escalation_only are evaluation baselines")
@@ -172,12 +205,15 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", help="run report path (default: <workdir>/run-<mode>.json)")
     run.set_defaults(func=cmd_run)
 
-    rep = sub.add_parser("report", help="summarise the last run")
-    rep.add_argument("path")
+    rep = sub.add_parser("report", help="summarise the last run (terminal table + static HTML)",
+                         description="Print the last run's results and write an HTML report next to it.")
+    rep.add_argument("path", help="the project directory that was run")
     rep.add_argument("--run", help="a run JSON file (default: <path>/.tailorcut/run.json)")
     rep.set_defaults(func=cmd_report)
 
-    srv = sub.add_parser("serve", help="serve the web page that scans a public GitHub repo by URL")
+    srv = sub.add_parser("serve", help="serve the web page that scans a public GitHub repo by URL",
+                         description="Serve the web page: paste a public GitHub URL, the repo is cloned and parsed "
+                                     "(never run).")
     srv.add_argument("--host", default="127.0.0.1")
     srv.add_argument("--port", type=int, default=8000)
     srv.set_defaults(func=cmd_serve)
@@ -185,6 +221,13 @@ def main(argv: list[str] | None = None) -> int:
     from tailorcut import ci
 
     ci.add_parser(sub)
+
+    mcp = sub.add_parser(
+        "mcp", help="run the MCP server on stdio (for Claude Code / Cursor)", formatter_class=raw,
+        description="MCP server on stdio. Tools: scan_repo, explain_site, preview_rewrite (offline, free) and\n"
+                    "run_gate (needs SIE_API_KEY in the environment; costs SIE credits).\n\n"
+                    "  claude mcp add tailorcut -- uvx --from git+https://github.com/himxsh/tailorcut tailorcut mcp")
+    mcp.set_defaults(func=cmd_mcp)
     args = parser.parse_args(argv)
     return args.func(args)
 

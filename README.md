@@ -27,6 +27,39 @@ If a swap can't clear the gate, the code is left alone and the report says why.
 | Cost per 1M calls | $597 | $25 |
 | Accuracy on known answers | 100% | 100% |
 
+## Install
+
+```bash
+uvx --from git+https://github.com/himxsh/tailorcut tailorcut scan .   # run without installing
+pip install git+https://github.com/himxsh/tailorcut                    # or install the `tailorcut` command
+```
+
+`scan` is offline and needs no keys. `run` needs `SIE_API_KEY` in the environment or a `.env`.
+
+## Use from Claude Code / Cursor
+
+`tailorcut mcp` is an MCP server (stdio) with four tools: `scan_repo`, `explain_site` and `preview_rewrite` only parse files and are free; `run_gate` shadow-tests one call site on SIE, runs that function, and costs credits.
+
+```bash
+claude mcp add tailorcut -- uvx --from git+https://github.com/himxsh/tailorcut tailorcut mcp
+# for run_gate: claude mcp add tailorcut -e SIE_API_KEY=... -- uvx --from git+https://github.com/himxsh/tailorcut tailorcut mcp
+```
+
+Cursor (`.cursor/mcp.json` or `~/.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "tailorcut": {
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/himxsh/tailorcut", "tailorcut", "mcp"]
+    }
+  }
+}
+```
+
+For `run_gate`, add `"env": { "SIE_API_KEY": "<your key>" }` next to `args`.
+
 ## Quick start
 
 ```bash
