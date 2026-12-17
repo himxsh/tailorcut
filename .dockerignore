@@ -1,0 +1,16 @@
+.git
+.venv
+.env
+.env.*
+!.env.example
+dist
+frontend
+eval
+demo_apps
+tests
+npm
+docs
+**/__pycache__
+**/.tailorcut
+*.png
+readme_diagram.*

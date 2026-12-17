@@ -1,0 +1,33 @@
+{
+  "name": "tailorcut-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "//": "Run the API first: `uv run tailorcut serve --port 8000` (repo root). See .env.example for env vars.",
+    "dev": "next dev",
+    "//dev": "http://localhost:3000; /api/* is proxied to TAILORCUT_API_PROXY (default http://127.0.0.1:8000)",
+    "//build": "static export into out/ for Cloudflare Pages / Workers static assets; set NEXT_PUBLIC_API_URL at build time",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "upload": "opennextjs-cloudflare build && opennextjs-cloudflare upload",
+    "cf-typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
+  },
+  "dependencies": {
+    "@opennextjs/cloudflare": "^1.21.1",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.3",
+    "typescript": "^5",
+    "wrangler": "^4.175.0"
+  }
+}

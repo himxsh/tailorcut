@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tailorcut",
+  "compatibility_date": "2026-12-01",
+  // static export from `NEXT_PUBLIC_API_URL=https://tailorcut-api.fly.dev npm run build`
+  "assets": {
+    "directory": "./out",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

@@ -250,3 +250,51 @@ def test_http_site_endpoint(server):
     status, data = _get(server + "/api/site?" + q)
     assert status == 200 and data["site"]["id"] == sid and data["site"]["rewrite"]["after"]
     assert _get(server + "/api/site?repo=owner/name&sha=bad&id=x")[0] == 400
+
+
+def _request(url, method="GET", headers=None, data=None):
+    req = urllib.request.Request(url, method=method, headers=headers or {}, data=data)
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.headers
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers
+
+
+def test_cors_origins_from_env(monkeypatch):
+    monkeypatch.delenv("TAILORCUT_CORS_ORIGINS", raising=False)
+    assert web.cors_origins() == {"http://localhost:3000"}
+    monkeypatch.setenv("TAILORCUT_CORS_ORIGINS", " https://a.example , https://b.example/ ,")
+    assert web.cors_origins() == {"https://a.example", "https://b.example"}
+
+
+def test_cors_preflight_and_headers(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAILORCUT_CORS_ORIGINS", "https://tailorcut.example")
+    scanner = web.Scanner(RULES, clone_fn=_fake_clone([]), head_fn=lambda url: None, tmp_root=str(tmp_path))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), web.make_handler(scanner, tmp_path))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        good = {"Origin": "https://tailorcut.example", "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type"}
+        status, h = _request(base + "/api/scan", "OPTIONS", good)
+        assert status == 204
+        assert h["Access-Control-Allow-Origin"] == "https://tailorcut.example"
+        assert "POST" in h["Access-Control-Allow-Methods"] and "Content-Type" in h["Access-Control-Allow-Headers"]
+
+        status, h = _request(base + "/api/scan", "OPTIONS", {**good, "Origin": "https://evil.example"})
+        assert status == 403 and "Access-Control-Allow-Origin" not in h
+        assert _request(base + "/nope", "OPTIONS", good)[0] == 403
+
+        body = json.dumps({"repo": "https://github.com/owner/name"}).encode()
+        status, h = _request(base + "/api/scan", "POST", {"Origin": "https://tailorcut.example",
+                                                         "Content-Type": "application/json"}, body)
+        assert status == 200 and h["Access-Control-Allow-Origin"] == "https://tailorcut.example"
+        assert h["Vary"] == "Origin"
+        status, h = _request(base + "/api/site?repo=owner/name&sha=bad&id=x", headers={"Origin": "https://evil.example"})
+        assert status == 400 and "Access-Control-Allow-Origin" not in h
+        status, h = _request(base + "/api/site?repo=owner/name&sha=bad&id=x")
+        assert "Access-Control-Allow-Origin" not in h
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
