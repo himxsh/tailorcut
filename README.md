@@ -204,3 +204,14 @@ rules.yaml          models, thresholds, budget
 - **[SPELL](https://arxiv.org/pdf/2602.01107):** LLM-written API migrations checked by tests.
 
 Design notes: `PLAN.md` (local notes).
+
+## License
+
+Tailorcut is **source-available** under the [Functional Source License, Version 1.1, ALv2 Future License](https://github.com/himxsh/tailorcut/blob/main/LICENSE) (FSL-1.1-ALv2).
+
+- **You may** use, run, copy and modify it for any purpose except a competing one, including inside your company to cut your own LLM costs.
+- **You may not** use it to offer a product or service that competes with Tailorcut, such as reselling it, hosting it as a paid service, or shipping a rival fork.
+- **Two years after each release**, that version becomes available under the Apache License 2.0.
+- The helper file Tailorcut adds to your code (`sie_client.py`) is **MIT-licensed**, so the pull requests it opens are yours to merge and ship.
+
+Version 0.1.0 was released under Apache-2.0; versions from 0.2.0 on are FSL-1.1-ALv2. For a commercial license or other terms, open an issue or contact the author through GitHub. Contributions are accepted under the same license, and by submitting one you agree that the author may also license it under these and other terms.

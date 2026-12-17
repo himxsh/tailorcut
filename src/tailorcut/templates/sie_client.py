@@ -1,3 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Copyright 2026 Himesh. This helper file, which Tailorcut copies into your codebase, is licensed
+# under the MIT License (https://opensource.org/license/mit) so you can use, change and ship it
+# freely. The Tailorcut tool itself is licensed under FSL-1.1-ALv2.
 """Specialist-model calls on Superlinked SIE, added by Tailorcut.
 
 Each function stands in for one LLM call and returns an object shaped like that SDK's reply

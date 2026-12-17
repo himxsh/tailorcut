@@ -1,10 +1,10 @@
 [project]
 name = "tailorcut"
-version = "0.1.0"
+version = "0.2.0"
 description = "Move an app's frontier-LLM calls onto small specialist models on SIE, with evidence for every move."
 readme = "README.md"
 requires-python = ">=3.12"
-license = "Apache-2.0"
+license = "FSL-1.1-ALv2"
 license-files = ["LICENSE"]
 authors = [{ name = "Himesh" }]
 keywords = ["llm", "mcp", "cost", "classification", "openai", "specialist-models", "sie", "superlinked", "code-migration"]

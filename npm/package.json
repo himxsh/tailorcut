@@ -1,15 +1,40 @@
 {
   "name": "tailorcut",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find the LLM calls in your Python code that only label, check, extract or rank, and move them to small specialist models, with evidence. CLI + MCP server.",
   "mcpName": "io.github.himxsh/tailorcut",
-  "bin": { "tailorcut": "bin/tailorcut.js" },
-  "files": ["bin/", "README.md"],
-  "engines": { "node": ">=18" },
-  "keywords": ["llm", "mcp", "mcp-server", "cost", "openai", "classification", "python", "code-migration", "superlinked", "sie"],
+  "bin": {
+    "tailorcut": "bin/tailorcut.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "llm",
+    "mcp",
+    "mcp-server",
+    "cost",
+    "openai",
+    "classification",
+    "python",
+    "code-migration",
+    "superlinked",
+    "sie"
+  ],
   "homepage": "https://github.com/himxsh/tailorcut",
-  "repository": { "type": "git", "url": "git+https://github.com/himxsh/tailorcut.git", "directory": "npm" },
-  "bugs": { "url": "https://github.com/himxsh/tailorcut/issues" },
-  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/himxsh/tailorcut.git",
+    "directory": "npm"
+  },
+  "bugs": {
+    "url": "https://github.com/himxsh/tailorcut/issues"
+  },
+  "license": "FSL-1.1-ALv2",
   "author": "Himesh"
 }

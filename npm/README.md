@@ -28,3 +28,7 @@ Cursor / any MCP client:
 Tools: `scan_repo`, `explain_site`, `preview_rewrite` (free, parse only) and `run_gate` (needs `SIE_API_KEY`, spends SIE credits).
 
 Full docs: https://github.com/himxsh/tailorcut
+
+## License
+
+Source-available under [FSL-1.1-ALv2](https://github.com/himxsh/tailorcut/blob/main/LICENSE): free to use, including commercially, except to build a competing product or service. Each version becomes Apache-2.0 two years after release.
