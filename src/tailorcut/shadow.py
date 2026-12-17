@@ -61,10 +61,14 @@ def _env(cache_path: Path | None) -> dict:
 
 def run_function(import_root: Path, module: str, function: str, samples: list[dict], *,
                  before_model: str | None, cache_path: Path | None = None, concurrency: int = 8,
-                 timeout: int = 1800) -> list[dict]:
-    """Call module.function(**args) for each sample in a subprocess rooted at import_root."""
+                 timeout: int | None = None) -> list[dict]:
+    """Call module.function(**args) for each sample in a subprocess rooted at import_root.
+    timeout: by default 30 minutes, or longer for big batches (a 1,000-sample run at concurrency 4 with
+    retries on rate limits can need it)."""
     if not samples:
         return []
+    if timeout is None:
+        timeout = max(1800, int(len(samples) * 24 / max(concurrency, 1)))
     with tempfile.TemporaryDirectory(prefix="tailorcut-job-") as tmp:
         job = Path(tmp) / "job.json"
         out = Path(tmp) / "out.json"
@@ -152,7 +156,7 @@ class Workspace:
                                samples, before_model=before_model, cache_path=self.cache_path,
                                concurrency=concurrency)
         for r in results:
-            sie.LEDGER.add("after", r["credits"], r["calls"])
+            sie.LEDGER.add("after", r["credits"], r["calls"], replayed=r.get("cached_credits") or 0.0)
         return {r["id"]: r for r in results}
 
     def close(self) -> None:
@@ -289,6 +293,20 @@ def wilson_lower(p: float, n: int, z: float) -> float:
     return max(0.0, centre - half)
 
 
+def accuracy_change_lower(diffs: list[float], z: float) -> float:
+    """Low end of a one-sided z-interval on the mean per-row accuracy change (right after - right before).
+
+    Paired rows, so only the rows where the two disagree on correctness carry the noise. z=0: the mean itself."""
+    n = len(diffs)
+    if n == 0:
+        return 0.0
+    mean = sum(diffs) / n
+    if z <= 0 or n < 2:
+        return mean
+    var = sum((d - mean) ** 2 for d in diffs) / (n - 1)
+    return mean - z * math.sqrt(var / n)
+
+
 def gate(kind: str, samples: list[dict], before: dict[str, dict], after: dict[str, dict], rules: dict,
          max_failures: int = 12) -> GateResult:
     g = rules["gate"]
@@ -333,11 +351,23 @@ def gate(kind: str, samples: list[dict], before: dict[str, dict], after: dict[st
         lower = wilson_lower(metric, n, z)
         if n and lower < threshold - tolerance:
             passed = False
+            gap = f"more than {tolerance:.0%} under" if tolerance > 0 else "under"
             reasons.append(f"{metric:.1%} on {n} rows is too few to be sure: the true rate could be as low as "
-                           f"{lower:.1%}, more than {tolerance:.0%} under the {threshold:.0%} gate (add samples)")
-    if acc_b is not None and acc_a is not None and acc_a < acc_b - float(g["max_accuracy_drop_vs_before"]):
-        passed = False
-        reasons.append(f"accuracy on real answers fell from {acc_b:.1%} to {acc_a:.1%}")
+                           f"{lower:.1%}, {gap} the {threshold:.0%} gate (add samples)")
+    if acc_b is not None and acc_a is not None:
+        max_drop = float(g["max_accuracy_drop_vs_before"])
+        diffs = [float(r["right_after"]) - float(r["right_before"]) for r in rows
+                 if r["right_before"] is not None and r["right_after"] is not None]
+        acc_z = float(g.get("accuracy_confidence_z", 0))
+        low = accuracy_change_lower(diffs, acc_z)
+        if acc_a < acc_b - max_drop:
+            passed = False
+            reasons.append(f"accuracy on real answers fell from {acc_b:.1%} to {acc_a:.1%}")
+        elif low < -max_drop:
+            passed = False
+            reasons.append(f"accuracy on real answers went from {acc_b:.1%} to {acc_a:.1%}; on {len(diffs)} rows "
+                           f"the true change could be as bad as {low:+.1%}, past the {max_drop:.0%} allowed drop "
+                           f"(add samples)")
     cost = cost_summary(samples, before, after)
     return GateResult(passed, kind, n, agreement, adjusted, threshold, acc_b, acc_a, errors, reasons, failures, cost)
 
@@ -476,7 +506,8 @@ def pick_cutoff(kind: str, spec: dict, samples: list[dict], before: dict[str, di
         return None
     margin, min_share = float(c.get("tune_margin", 0.02)), float(c.get("min_share", 0.2))
     threshold = float(rules["gate"][THRESHOLD_KEY[kind]])
-    plain = {**rules, "gate": {**rules["gate"], "confidence_z": 0}}  # the bound is the held-out half's job
+    # the bounds are the held-out half's job
+    plain = {**rules, "gate": {**rules["gate"], "confidence_z": 0, "accuracy_confidence_z": 0}}
     confs = sorted({x for s in samples
                     if (x := confidence_of((after.get(s["id"]) or {}).get("raw"), spec)) is not None})
     for cut in confs:

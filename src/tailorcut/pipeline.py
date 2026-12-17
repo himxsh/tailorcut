@@ -24,7 +24,7 @@ console = Console(stderr=True)
 
 @dataclass
 class Options:
-    n_samples: int = 160
+    n_samples: int = 1000  # the CLI, CI and MCP pass rules.yaml gate.samples_per_site
     mode: str = "full"  # full | naive | escalation_only
     concurrency: int = 8
     seed: int = 7
@@ -45,7 +45,8 @@ class SiteRun:
     tune_gate: dict | None = None
     held_out_gate: dict | None = None
     cascade: dict | None = None  # set when the full swap failed and a confidence cascade was tried
-    credits: dict = field(default_factory=dict)
+    credits: dict = field(default_factory=dict)  # billed credits per purpose
+    replayed_credits: float = 0.0  # specialist requests the gate cache answered again for free (not billed)
     seconds: float = 0.0
     files: dict = field(default_factory=dict)
 
@@ -70,12 +71,14 @@ def _ledger_diff(before: dict) -> dict:
 def run_site(repo: Path, site: CallSite, cls: Classification, rules: dict, opts: Options, memory: Memory,
              workdir: Path) -> SiteRun:
     start, ledger0 = time.time(), _ledger_snapshot()
+    replayed0 = sum(sie.LEDGER.replayed.values())
     run = SiteRun(site=site.to_dict(), classification=cls.to_dict(), status="skipped", reason="")
     name = f"{site.file}:{site.line} {site.function}()"
 
     def done(status: str, reason: str) -> SiteRun:
         run.status, run.reason = status, reason
         run.credits = _ledger_diff(ledger0)
+        run.replayed_credits = round(sum(sie.LEDGER.replayed.values()) - replayed0, 2)
         run.seconds = round(time.time() - start, 1)
         colour = {"migrated": "green", "rejected": "yellow", "skipped": "dim"}[status]
         _say(opts, f"[{colour}]{status}[/{colour}] {name}: {reason}")
@@ -91,6 +94,11 @@ def run_site(repo: Path, site: CallSite, cls: Classification, rules: dict, opts:
         return done("skipped", "module-level call: nothing to run it through")
     if site.shape in rewrite.UNREWRITABLE:
         return done("skipped", rewrite.UNREWRITABLE[site.shape])
+
+    limit = convert.max_options(rules, cls.target_model)
+    if cls.kind in ("label", "yes_no") and limit is not None and len(cls.labels) > limit:
+        return done("skipped", f"{len(cls.labels)} labels, but {cls.target_model} accepts at most {limit} options "
+                               "per request (rules.yaml model_limits): held before spending any credits")
 
     floor = float(rules.get("budget", {}).get("stop_below_usd", 10))
     bal = sie.check_budget(floor)

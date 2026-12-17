@@ -43,6 +43,7 @@ def rows(report: dict) -> list[dict]:
             "ms_after": cost.get("after_ms"),
             "attempts": len(r.get("attempts") or []),
             "spent": sum((r.get("credits") or {}).values()),
+            "replayed": float(r.get("replayed_credits") or 0.0),
             "bundle": (r.get("files") or {}).get("bundle"),
         })
     return out
@@ -60,6 +61,7 @@ def totals(report: dict) -> dict:
         "saving_on_migrated": (1 - after / before) if before else None,
         "attempts_per_gated_site": (sum(r["attempts"] for r in gated) / len(gated)) if gated else None,
         "run_credits": sum(r["spent"] for r in rs),
+        "replayed_credits": sum(r["replayed"] for r in rs),
     }
 
 
@@ -84,6 +86,9 @@ def print_summary(report: dict, console: Console) -> None:
     if t["saving_on_migrated"] is not None:
         line += f" Migrated calls use {t['saving_on_migrated']:.0%} fewer credits."
     line += f" This run spent {t['run_credits']:,.0f} credits (${t['run_credits'] * CREDIT_USD:.2f})."
+    if t["replayed_credits"]:
+        line += (f" Another {t['replayed_credits']:,.0f} credits of repeated specialist requests were replayed "
+                 "from the gate cache, not billed.")
     if report.get("stopped"):
         line += f" STOPPED: {report['stopped']}"
     console.print(line)

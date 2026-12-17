@@ -163,13 +163,14 @@ def preview_rewrite(path: str, site_id: str) -> dict:
 
 
 @mcp.tool()
-async def run_gate(path: str, site_id: str, samples: int = 40) -> dict:
+async def run_gate(path: str, site_id: str, samples: int = 0) -> dict:
     """COSTS SIE CREDITS. Shadow-test one call site for real: build sample inputs, run the original
     function on them, convert the call to the specialist model, and gate it on held-out samples (the same
     pipeline as `tailorcut run --site`). This imports and runs the project's function. Needs SIE_API_KEY
     in the server's environment and stops below the budget floor in rules.yaml. Returns the decision
     (migrated / rejected / skipped), held-out agreement, credit saving and the diff if it passed.
-    Keep samples small (default 40) to keep the cost down."""
+    samples 0 (the default) means rules.yaml gate.samples_per_site; fewer samples cost less but the gate's confidence
+    bound rarely passes on small held-out halves."""
     if not os.environ.get("SIE_API_KEY", "").strip():
         return {"error": "SIE_API_KEY is not set in the MCP server's environment. run_gate spends SIE credits "
                          "and needs a key: e.g. `claude mcp add tailorcut -e SIE_API_KEY=... -- uvx --from "
@@ -194,7 +195,8 @@ def _gate(root: Path, site: CallSite, cls: Classification, rules: dict, samples:
     with contextlib.redirect_stdout(sys.stderr):
         try:
             sie.check_budget(floor)
-            run = pipeline.run_site(base, site, cls, rules, pipeline.Options(n_samples=max(8, int(samples))),
+            run = pipeline.run_site(base, site, cls, rules, pipeline.Options(
+                n_samples=max(8, int(samples or rules["gate"]["samples_per_site"]))),
                                     Memory(None), base / ".tailorcut")
         except (sie.BudgetExceeded, RuntimeError, OSError) as exc:
             return _error(exc)

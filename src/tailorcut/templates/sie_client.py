@@ -45,18 +45,25 @@ def _sie():
 # Production code never sets it.
 
 
+def _empty_meter() -> dict:
+    return {"credits": 0.0, "calls": 0, "raw": None, "cached_credits": 0.0}
+
+
 def take_meter() -> dict:
-    """Credits, calls and the last raw model output on this thread (or asyncio task) since the last take_meter()."""
-    meter = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
-    _meter.set({"credits": 0.0, "calls": 0, "raw": None})
+    """Credits, calls and the last raw model output on this thread (or asyncio task) since the last take_meter().
+    cached_credits: the part of credits that the dev cache replayed, so it was not billed again."""
+    meter = _meter.get() or _empty_meter()
+    _meter.set(_empty_meter())
     return meter
 
 
-def _record(credits: float, raw: Any) -> None:
-    meter = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
+def _record(credits: float, raw: Any, replayed: bool = False) -> None:
+    meter = _meter.get() or _empty_meter()
     meter["credits"] += credits
     meter["calls"] += 1
     meter["raw"] = raw
+    if replayed:
+        meter["cached_credits"] = meter.get("cached_credits", 0.0) + credits
     _meter.set(meter)
 
 
@@ -70,7 +77,8 @@ def _cache():
 
 
 def _cached(key_parts: dict, fetch):
-    """fetch() -> (value, credits). With the dev cache on, a repeat request is free but still metered."""
+    """fetch() -> (value, credits, replayed). With the dev cache on, a repeat request is free: it still reports
+    the request's list cost (so per-call costs stay comparable) but is flagged as replayed, not billed."""
     conn = _cache()
     key = hashlib.sha256(json.dumps(key_parts, sort_keys=True).encode()).hexdigest()
     if conn is not None:
@@ -78,28 +86,65 @@ def _cached(key_parts: dict, fetch):
         if row:
             value, credits = json.loads(row[0])
             conn.close()
-            return value, credits
+            return value, credits, True
     value, credits = _retry(fetch)
     if conn is not None:
         with conn:
             conn.execute("insert or replace into sie values (?, ?)", (key, json.dumps([value, credits])))
         conn.close()
-    return value, credits
+    return value, credits, False
 
 
-def _retry(fetch, attempts: int = 5):
-    """Retry transient SIE failures (server errors, timeouts); never retry a request that is invalid."""
+_RETRY_STATUS = (429, 502, 503, 504)
+_PERMANENT = ("TooLong", "Validation", "Value", "Type", "Key", "Gated", "InsufficientCredits", "SpendLimit",
+              "AccountInactive")
+
+
+def _transient(exc: Exception) -> bool:
+    """Rate limits (429), overload (502/503/504), timeouts and connection drops: worth another try.
+    Any other 4xx (a request the model refuses, e.g. too many options) never is."""
+    status = getattr(exc, "status_code", None)
+    if status in _RETRY_STATUS:
+        return True
+    if isinstance(status, int) and 400 <= status < 500:
+        return False
+    name = type(exc).__name__
+    if "RateLimit" in name:
+        return True
+    return not any(word in name for word in _PERMANENT) and name != "RequestError"
+
+
+def _retry_delay(exc: Exception, attempt: int) -> float:
+    """The server's Retry-After when it sent one, else exponential backoff with jitter (capped at 30 s)."""
+    import random
+
+    hint = getattr(exc, "retry_after", None)
+    if isinstance(hint, (int, float)) and hint >= 0:
+        return min(float(hint), 60.0)
+    return min(30.0, 1.0 * 2 ** attempt) * (0.5 + random.random() / 2)
+
+
+def _sleep(seconds: float) -> None:
     import time
 
+    time.sleep(seconds)
+
+
+def _retry(fetch, attempts: int = 6, max_wait_s: float = 120.0):
+    """Retry transient SIE failures with backoff, at most `attempts` tries and `max_wait_s` of waiting;
+    never retry a request that is invalid."""
+    waited = 0.0
     for attempt in range(attempts):
         try:
             return fetch()
         except Exception as exc:
-            name = type(exc).__name__
-            permanent = any(word in name for word in ("TooLong", "Validation", "Value", "Type", "Key", "Gated"))
-            if permanent or attempt == attempts - 1:
+            if not _transient(exc) or attempt == attempts - 1:
                 raise
-            time.sleep(2.0 * (attempt + 1))
+            delay = _retry_delay(exc, attempt)
+            if waited + delay > max_wait_s:
+                raise
+            waited += delay
+            _sleep(delay)
 
 
 def _credits(reply: Any) -> float:
@@ -225,8 +270,8 @@ def _label_choice(text, options, instructions, positive, threshold, model):
         data = (result.get("data") or {}).get("answer") or {}
         return {"choice": data.get("choice"), "probabilities": data.get("probabilities") or {}}, _credits(reply)
 
-    raw, credits = _cached({"m": model, "t": text, "o": options, "i": instructions}, fetch)
-    _record(credits, raw)
+    raw, credits, replayed = _cached({"m": model, "t": text, "o": options, "i": instructions}, fetch)
+    _record(credits, raw, replayed)
     choice = raw["choice"]
     if positive and threshold is not None:
         p = float(raw["probabilities"].get(positive, 0.0))
@@ -251,8 +296,8 @@ def extract(text: str, *, fields: dict[str, str], formats: dict[str, str] | None
         result = reply[0] if isinstance(reply, list) else reply
         return result.get("data") or {}, _credits(reply)
 
-    raw, credits = _cached({"m": model, "t": text, "s": schema}, fetch)
-    _record(credits, raw)
+    raw, credits, replayed = _cached({"m": model, "t": text, "s": schema}, fetch)
+    _record(credits, raw, replayed)
     out = {}
     for name in fields:
         value = raw.get(name)
@@ -282,8 +327,8 @@ def rank(query: str, candidates: Iterable, *, k: int | None = None, instruction:
 
     if not pairs:
         return _shape("[]", shape)
-    raw, credits = _cached({"m": model, "q": query, "c": pairs, "i": instruction}, fetch)
-    _record(credits, raw)
+    raw, credits, replayed = _cached({"m": model, "q": query, "c": pairs, "i": instruction}, fetch)
+    _record(credits, raw, replayed)
     ids = raw[: int(k)] if k is not None else raw
     return _shape(json.dumps(ids), shape)
 
@@ -308,8 +353,9 @@ async def _in_thread(fn, *args, **kwargs):
         return result, take_meter()
 
     result, meter = await asyncio.to_thread(call)
-    mine = _meter.get() or {"credits": 0.0, "calls": 0, "raw": None}
+    mine = _meter.get() or _empty_meter()
     mine["credits"] += meter["credits"]
+    mine["cached_credits"] = mine.get("cached_credits", 0.0) + meter.get("cached_credits", 0.0)
     mine["calls"] += meter["calls"]
     mine["raw"] = meter["raw"] if meter["raw"] is not None else mine["raw"]
     _meter.set(mine)

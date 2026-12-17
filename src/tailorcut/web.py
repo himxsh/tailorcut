@@ -9,6 +9,9 @@ imported, installed or built), and the temp dir is always deleted. Standard libr
 GET /api/site?repo=owner/name&sha=<commit>&id=<site id> returns one call site's detail (code around
 the call, the classifier's reasoning, and a before/after preview of the rewrite) from the scan cache.
 Everything in it is captured while the checkout still exists; nothing is read from disk afterwards.
+
+CORS: a frontend on another origin (the Next.js site in frontend/) may call /api/*. Allowed origins come from
+TAILORCUT_CORS_ORIGINS (comma-separated, "*" for any); the default allows http://localhost:3000.
 """
 
 from __future__ import annotations
@@ -46,6 +49,7 @@ MAX_LINE_CHARS = 240
 MAX_PREVIEW_LINES = 60
 MAX_TEXT = 1500           # prompt / system text in a detail
 CUTOFF_SENTINEL = 0.4242  # stands in for the cascade cutoff the gate picks; shown as CUTOFF
+DEFAULT_CORS_ORIGINS = "http://localhost:3000"
 
 _REPO_URL = re.compile(
     r"^https://github\.com/(?P<owner>[A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/(?P<name>[A-Za-z0-9._-]{1,100}?)(?:\.git)?/?"
@@ -321,17 +325,41 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; ch
                 ".json": "application/json", ".ico": "image/x-icon", ".woff2": "font/woff2"}
 
 
-def make_handler(scanner: Scanner, web_dir: Path = WEB_DIR):
+def cors_origins(value: str | None = None) -> frozenset[str]:
+    """Origins allowed to call /api/* from a browser: TAILORCUT_CORS_ORIGINS, comma-separated."""
+    raw = os.environ.get("TAILORCUT_CORS_ORIGINS", DEFAULT_CORS_ORIGINS) if value is None else value
+    return frozenset(o.strip().rstrip("/") for o in raw.split(",") if o.strip())
+
+
+def make_handler(scanner: Scanner, web_dir: Path = WEB_DIR, origins: frozenset[str] | None = None):
     web_dir = web_dir.resolve()
+    allowed = cors_origins() if origins is None else origins
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "tailorcut"
+
+        def _cors_origin(self) -> str | None:
+            """The request's Origin if it may read /api/* responses, else None."""
+            origin = self.headers.get("Origin")
+            if not origin or not self.path.startswith("/api/"):
+                return None
+            if "*" in allowed:
+                return "*"
+            return origin if origin.rstrip("/") in allowed else None
+
+        def _cors_headers(self) -> None:
+            if self.path.startswith("/api/"):
+                self.send_header("Vary", "Origin")
+            origin = self._cors_origin()
+            if origin:
+                self.send_header("Access-Control-Allow-Origin", origin)
 
         def _send(self, status: int, body: bytes, ctype: str) -> None:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            self._cors_headers()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -356,6 +384,22 @@ def make_handler(scanner: Scanner, web_dir: Path = WEB_DIR):
             self._send(200, target.read_bytes(), STATIC_TYPES[target.suffix])
 
         do_HEAD = do_GET
+
+        def do_OPTIONS(self) -> None:  # noqa: N802 - CORS preflight for /api/*
+            path = self.path.split("?", 1)[0]
+            if path not in ("/api/scan", "/api/site") or not self._cors_origin():
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self._cors_headers()
+                self.end_headers()
+                return
+            self.send_response(204)
+            self._cors_headers()
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Max-Age", "600")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
         def do_POST(self) -> None:  # noqa: N802
             if self.path.split("?", 1)[0] != "/api/scan":

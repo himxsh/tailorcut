@@ -43,19 +43,28 @@ def base_url() -> str:
 
 @dataclass
 class Ledger:
-    """Credits and calls per purpose. Thread-safe; one per run."""
+    """Credits and calls per purpose. Thread-safe; one per run.
+
+    `credits` is what was billed. `replayed` is the list cost of specialist requests the gate's dev cache
+    answered for free (kept apart so "this run spent" is not overstated)."""
 
     credits: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     calls: dict[str, int] = field(default_factory=lambda: defaultdict(int))
+    replayed: dict[str, float] = field(default_factory=lambda: defaultdict(float))
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
-    def add(self, purpose: str, credits: float, calls: int = 1) -> None:
+    def add(self, purpose: str, credits: float, calls: int = 1, replayed: float = 0.0) -> None:
+        """Record `credits` metered on `calls` calls, of which `replayed` came from the cache (not billed)."""
+        replayed = min(max(replayed, 0.0), credits)
         with self._lock:
-            self.credits[purpose] += credits
+            self.credits[purpose] += credits - replayed
             self.calls[purpose] += calls
+            if replayed:
+                self.replayed[purpose] += replayed
 
     def to_dict(self) -> dict:
-        return {"credits": dict(self.credits), "calls": dict(self.calls), "total_credits": sum(self.credits.values())}
+        return {"credits": dict(self.credits), "calls": dict(self.calls), "total_credits": sum(self.credits.values()),
+                "replayed_credits": dict(self.replayed), "total_replayed_credits": sum(self.replayed.values())}
 
 
 LEDGER = Ledger()

@@ -143,6 +143,10 @@ def normalize(raw: dict, source: str, site: CallSite, cls: Classification, rules
         spec["reply_as"] = {n: str(o.get("reply", n)) for n, o in zip(names, options)}
         if len(spec["options"]) < 2:
             problems.append("needs at least two options")
+        limit = max_options(rules, spec.get("model"))
+        if limit is not None and len(spec["options"]) > limit:
+            problems.append(f"{len(spec['options'])} options, but {spec.get('model')} accepts at most {limit} "
+                            "(rules.yaml model_limits)")
         if kind == "yes_no":
             if len(spec["options"]) != 2:
                 problems.append("a yes/no call needs exactly two options")
@@ -216,3 +220,9 @@ def naive_spec(source: str, site: CallSite, cls: Classification, rules: dict) ->
     spec, _ = normalize(raw, source, site, cls, {**rules, "kinds": {**rules["kinds"], "yes_no": {
         **rules["kinds"]["yes_no"], "never_name_options": []}}})
     return spec
+
+
+def max_options(rules: dict, model: str | None) -> int | None:
+    """The most options `model` accepts in one request (rules.yaml model_limits), or None for no limit."""
+    limit = ((rules.get("model_limits") or {}).get(model or "") or {}).get("max_options")
+    return int(limit) if limit is not None else None

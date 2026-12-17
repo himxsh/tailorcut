@@ -6,6 +6,10 @@ root as the working directory. Chat and embedding calls made through the OpenAI 
 is sent to the "before" model on SIE instead, so a real repo's original prompt can be replayed.
 LangChain's ChatOpenAI goes through the same SDK classes, so it is metered and redirected too; ChatAnthropic
 (the Anthropic SDK) is not patched. Calls made through the Tailorcut helper are metered by the helper itself.
+
+A patched call that fails with 429 or 502/503/504 is retried with backoff (the server's Retry-After when it sends
+one), on top of the SDK's own retries, so rate limits do not silently drop samples. Each call gets at most
+RETRY_ATTEMPTS tries and the whole job at most `retry_budget` extra tries.
 """
 
 from __future__ import annotations
@@ -14,8 +18,11 @@ import asyncio
 import contextvars
 import importlib
 import inspect
+import email.utils
 import json
+import random
 import sys
+import threading
 import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -53,6 +60,65 @@ def _credits(usage) -> float:
     return float(data.get("credits_charged") or 0)
 
 
+RETRY_STATUS = (429, 502, 503, 504)
+RETRY_ATTEMPTS = 6
+MAX_DELAY_S = 60.0
+_retry_lock = threading.Lock()
+_retry_budget = {"left": 1000, "used": 0}
+
+
+def _status(exc: Exception) -> int | None:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return status if isinstance(status, int) else None
+
+
+def _retry_after(exc: Exception) -> float | None:
+    """Seconds from a Retry-After header (seconds or an HTTP date), or a retry_after attribute."""
+    hint = getattr(exc, "retry_after", None)
+    if isinstance(hint, (int, float)):
+        return float(hint)
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    value = headers.get("retry-after") if hasattr(headers, "get") else None
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        pass
+    try:
+        return max(0.0, email.utils.parsedate_to_datetime(value).timestamp() - time.time())
+    except (TypeError, ValueError):
+        return None
+
+
+def _delay(exc: Exception, attempt: int) -> float:
+    hint = _retry_after(exc)
+    if hint is not None:
+        return min(hint, MAX_DELAY_S)
+    return min(30.0, 2.0 * 2 ** attempt) * (0.5 + random.random() / 2)
+
+
+def _should_retry(exc: Exception, attempt: int) -> bool:
+    if _status(exc) not in RETRY_STATUS or attempt >= RETRY_ATTEMPTS - 1:
+        return False
+    with _retry_lock:
+        if _retry_budget["left"] <= 0:
+            return False
+        _retry_budget["left"] -= 1
+        _retry_budget["used"] += 1
+    return True
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+async def _asleep(seconds: float) -> None:
+    await asyncio.sleep(seconds)
+
+
 def patch_openai(before_model: str | None) -> None:
     try:
         from openai.resources.chat.completions import Completions
@@ -64,7 +130,16 @@ def patch_openai(before_model: str | None) -> None:
         def create(self, *args, **kwargs):
             if chat and before_model and "/" not in str(kwargs.get("model", "/")):
                 kwargs["model"] = before_model
-            resp = original(self, *args, **kwargs)
+            attempt = 0
+            while True:
+                try:
+                    resp = original(self, *args, **kwargs)
+                    break
+                except Exception as exc:
+                    if not _should_retry(exc, attempt):
+                        raise
+                    _sleep(_delay(exc, attempt))
+                    attempt += 1
             m = _meter()
             m["credits"] += _credits(_usage(resp, kwargs))
             m["calls"] += 1
@@ -84,7 +159,16 @@ def patch_openai(before_model: str | None) -> None:
         async def create(self, *args, **kwargs):
             if before_model and "/" not in str(kwargs.get("model", "/")):
                 kwargs["model"] = before_model
-            resp = await original(self, *args, **kwargs)
+            attempt = 0
+            while True:
+                try:
+                    resp = await original(self, *args, **kwargs)
+                    break
+                except Exception as exc:
+                    if not _should_retry(exc, attempt):
+                        raise
+                    await _asleep(_delay(exc, attempt))
+                    attempt += 1
             m = _meter()
             m["credits"] += _credits(_usage(resp, kwargs))
             m["calls"] += 1
@@ -114,6 +198,7 @@ def jsonable(value):
 def main(job_path: str, out_path: str) -> int:
     job = json.loads(Path(job_path).read_text(encoding="utf-8"))
     sys.path.insert(0, str(Path.cwd()))
+    _retry_budget["left"] = int(job.get("retry_budget") or max(20, 3 * len(job["samples"])))
     patch_openai(job.get("before_model"))
     module = importlib.import_module(job["module"])
     fn = getattr(module, job["function"])
@@ -137,14 +222,15 @@ def main(job_path: str, out_path: str) -> int:
     def finish(sample: dict, output, error, started: float) -> dict:
         ms = (time.perf_counter() - started) * 1000
         m = _meter()
-        raw = None
+        raw, cached = None, 0.0
         if helper:
             hm = helper.take_meter()
             m["credits"] += hm["credits"]
             m["calls"] += hm["calls"]
             raw = hm["raw"]
+            cached = float(hm.get("cached_credits") or 0.0)
         return {"id": sample["id"], "output": output, "error": error, "credits": m["credits"],
-                "calls": m["calls"], "ms": round(ms, 1), "raw": raw}
+                "cached_credits": cached, "calls": m["calls"], "ms": round(ms, 1), "raw": raw}
 
     def run_one(sample: dict) -> dict:
         started = start()
