@@ -1,7 +1,5 @@
 name: Tailorcut
-description: >-
-  Find the LLM calls in your Python code that a small specialist model can do, shadow-test each swap on
-  held-out samples, and open a pull request for the ones that pass. Runs in your CI with your secrets.
+description: Find LLM calls a small specialist model can handle, shadow-test each swap, and open a PR for the ones that pass.
 author: himxsh
 branding:
   icon: scissors
