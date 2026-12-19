@@ -1,0 +1,2 @@
+02:34:52 start: kind rank, pool 1800, 1 chunks x 1000, eval 800
+03:17:28 naive on eval: agreement 0.811, acc 0.6710144927536232 -> 0.6753623188405797
