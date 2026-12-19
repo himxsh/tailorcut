@@ -53,7 +53,7 @@ packages = ["src/tailorcut"]
 "rules.yaml" = "tailorcut/rules.yaml"
 
 [tool.hatch.build.targets.sdist]
-include = ["src/tailorcut", "rules.yaml", "README.md", "LICENSE", "pyproject.toml"]
+include = ["/src/tailorcut", "/rules.yaml", "/README.md", "/LICENSE", "/pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "demo_apps/helpdesk_app/tests", "demo_apps/invoice_app/tests"]
