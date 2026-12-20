@@ -162,7 +162,24 @@ Two demo apps, 11 call sites, 160 samples per site. All scores are on the held-o
 | Full swap, old gate | 7.5% | 23.6% of accepts | 5.8% |
 | Cascade + sample-size bound (now the default) | 47.4% | 3.0% of accepts | 26.4% |
 
-At 320 samples a site the cascade's wrong accepts fall to 1.1%. The scanner now sees 76% of grep-found LLM calls in the 68 repos (was 51%), raw HTTP and LangChain included. It flags 9 sites as convertible, and 7 of those are real decision calls (graders, judges, a reranker); before the precision fixes it flagged 25, mostly wrong. These numbers are offline replays: the live checks still to run are listed locally in `LIVE_TESTS.md`.
+At 320 samples a site the cascade's wrong accepts fall to 1.1%. The scanner now sees 76% of grep-found LLM calls in the 68 repos (was 51%), raw HTTP and LangChain included. It flags 9 sites as convertible, and 7 of those are real decision calls (graders, judges, a reranker); before the precision fixes it flagged 25, mostly wrong. These numbers are offline replays; the live check below replaced them.
+
+**Live check at 1,000 samples.** The replays above were checked against the real thing: 11 classification tasks on public datasets, run live on SIE at 1,000 samples each, with the tightened gate (no tolerance, at most a 1-point accuracy drop). Each decision was then re-checked on about 800 rows the gate never saw. Raw runs: `eval/bench/out/live_1000/`.
+
+| Task | Gate decision | Agreement on 800 fresh rows | Accuracy before → after | Held up? |
+|---|---|---:|---:|---|
+| news_topic | full swap, 50% fewer credits | 96.0% | 89.8% → 89.1% | yes |
+| sms_spam | cascade, specialist answers 96%, 71% fewer credits | 97.2% | 96.7% → 96.1% | yes |
+| email_spam | cascade, specialist answers 65%, 14% fewer credits | 98.3% | 97.8% → 96.5% | borderline: 1.3-point drop vs a 1-point limit |
+| review_positive | rejected | 95.9% | 97.1% → 93.9% | yes |
+| support_category | rejected | 92.1% | 83.8% → 79.3% | yes |
+| fin_sentiment | rejected | 86.9% | 86.5% → 82.0% | yes |
+| toxic, offensive_tweet, emotion, question_type, ticket_queue | rejected | 51–90% | | yes |
+
+- **10 of 11 decisions held up**, against 4 wrong accepts in 33 decisions (12%) at 160 samples. The two worst earlier false accepts, support_category and fin_sentiment, are now rejected.
+- **24% of calls** across the 11 tasks moved to a specialist, with the original call kept as the fallback.
+- **The held-out half now predicts fresh data**: at 1,000 samples the gate's scores land within about 4 points of the fresh-row scores; at 160 the gap reached 11 points.
+- Cost: about $2.50 in SIE credits. Not covered: `stackoverflow_dups` (ranking) was cut off mid-run, and `banking_intent` has 77 labels, over the specialist's 64-option limit, so it is held before any spend.
 
 | Conversion strategy | Run 1: migrated / gate metric / credits spent converting | Run 2: migrated / gate metric / credits spent converting |
 |---|---|---|

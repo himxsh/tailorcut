@@ -85,9 +85,9 @@ export default function Home() {
             </div>
             <dl className="stats">
               <div className="stat r">
-                <dt className="num">26%</dt>
+                <dt className="num">24%</dt>
                 <dd className="cap">
-                  of LLM calls <b>moved off the big model</b> in testing, with the safety fallback in place.
+                  of calls on 11 live tasks <b>moved to a small specialist</b>, with the original call kept as fallback.
                 </dd>
               </div>
               <div className="stat r" style={d(0.08)}>
@@ -103,9 +103,9 @@ export default function Home() {
                 </dd>
               </div>
               <div className="stat r" style={d(0.24)}>
-                <dt className="num">3%</dt>
+                <dt className="num">10/11</dt>
                 <dd className="cap">
-                  <b>wrong accepts</b> by the gate in simulation.
+                  gate decisions <b>confirmed on 800 fresh inputs</b> each, at 1,000 samples a task.
                 </dd>
               </div>
             </dl>
