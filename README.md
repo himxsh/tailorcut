@@ -62,6 +62,37 @@ See the [full workflow](https://github.com/himxsh/tailorcut/blob/main/examples/w
 
 ## How it works
 
+```mermaid
+flowchart TB
+  subgraph prep[" "]
+    direction LR
+    A["<b>Find</b><br/>LLM calls in your<br/>Python code"] --> B["<b>Sort</b><br/>each call, by how<br/>its reply is used"]
+    B --> C["<b>Build a test</b><br/>your data, or generated<br/>with known answers"] --> D["<b>Record</b><br/>what the original<br/>call returns"]
+  end
+  subgraph decide[" "]
+    direction LR
+    E["<b>Write the swap</b><br/>instructions for the<br/>specialist model"] --> F["<b>Practice test</b><br/>on one half<br/>of the inputs"]
+    F -- fail --> G["<b>Agent fixes it</b><br/>up to 5 tries<br/>in total"]
+    G -- retry --> F
+    F --> H["<b>Final test</b><br/>best version, on<br/>the hidden half"]
+    H -- pass --> I["<b>Swap ships</b><br/>patch, evidence and<br/>regression test"]
+    H -- fail --> K["<b>Try a partial swap</b><br/>specialist takes only<br/>what it is sure about"]
+    K -- pass --> I
+    K -- fail --> J["<b>Left alone</b><br/>the report<br/>says why"]
+  end
+  prep --> decide
+  classDef step fill:#f3f6f4,stroke:#c3cec7,color:#17211c
+  classDef test fill:#22352c,stroke:#5d7568,color:#ffffff
+  classDef good fill:#e3f1e9,stroke:#2f6b4f,color:#17211c
+  classDef stop fill:#faeae6,stroke:#b3402a,color:#17211c
+  class A,B,C,D,E,G step
+  class F,H,K test
+  class I good
+  class J stop
+  style prep fill:none,stroke:none
+  style decide fill:none,stroke:none
+```
+
 1. **Find and sort.** Parses your code and works out each call's job from how the reply is used, not from the prompt's wording.
 2. **Build a test.** Uses your data, or generates inputs with known answers, and records what your original call returns.
 3. **Swap and practise.** An agent writes the specialist's instructions and retries on one half of the inputs.
