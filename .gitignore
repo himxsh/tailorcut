@@ -19,3 +19,11 @@ eval/bench/work/
 *.md
 !README.md
 !npm/README.md
+
+# Eval output stays local; files already committed under eval/ are still tracked
+# (add a new one with: git add -f)
+eval/
+
+# Local demo videos and the diagram source
+tailorcut_demo*.mp4
+readme_diagram.html
