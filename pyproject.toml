@@ -1,8 +1,8 @@
 [project]
 name = "tailorcut"
-version = "0.2.0"
+version = "0.2.1"
 description = "Move an app's frontier-LLM calls onto small specialist models on SIE, with evidence for every move."
-readme = "README.md"
+dynamic = ["readme"]
 requires-python = ">=3.12"
 license = "FSL-1.1-ALv2"
 license-files = ["LICENSE"]
@@ -42,8 +42,17 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
+
+# PyPI does not draw Mermaid, so its copy of the README shows the PNG of the same diagram
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+fragments = [{ path = "README.md" }]
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '(?s)```mermaid\n.*?\n```'
+replacement = "![How Tailorcut finds, tests and ships a swap](https://raw.githubusercontent.com/himxsh/tailorcut/main/readme_diagram.png)"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tailorcut"]

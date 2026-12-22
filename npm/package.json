@@ -1,6 +1,6 @@
 {
   "name": "tailorcut",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Find the LLM calls in your Python code that only label, check, extract or rank, and move them to small specialist models, with evidence. CLI + MCP server.",
   "mcpName": "io.github.himxsh/tailorcut",
   "bin": {

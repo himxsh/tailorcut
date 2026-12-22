@@ -5,12 +5,12 @@
   "description": "Find LLM calls that only label, check, extract or rank, and move them to small specialist models.",
   "repository": { "url": "https://github.com/himxsh/tailorcut", "source": "github" },
   "websiteUrl": "https://github.com/himxsh/tailorcut",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "tailorcut",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }],
@@ -21,7 +21,7 @@
     {
       "registryType": "npm",
       "identifier": "tailorcut",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "runtimeHint": "npx",
       "transport": { "type": "stdio" },
       "packageArguments": [{ "type": "positional", "value": "mcp" }],
