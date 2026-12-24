@@ -6,8 +6,9 @@
   tailorcut serve            web page: scan a public GitHub repo by URL (parse only, nothing is run)
   tailorcut ci               what the GitHub Action runs: --mode scan | gate | pr
   tailorcut mcp              MCP server on stdio, for Claude Code / Cursor
+  tailorcut balance          the SIE credit balance, what this key spent, and the budget floor
 
-scan, serve and mcp need no keys. run, and ci in gate/pr mode, need SIE_API_KEY (env or .env).
+scan, serve and mcp need no keys. run, balance, and ci in gate/pr mode, need SIE_API_KEY (env or .env).
 """
 
 from __future__ import annotations
@@ -139,6 +140,37 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0 if not stopped else 3
 
 
+def cmd_balance(args: argparse.Namespace) -> int:
+    from tailorcut import sie
+
+    def one_line(exc: BaseException) -> str:
+        """httpx messages carry a second 'For more information' line; an empty message falls back to the class name."""
+        lines = str(exc).strip().splitlines()
+        return lines[0] if lines else type(exc).__name__
+
+    rules = load_rules(args.rules)
+    floor = float(rules.get("budget", {}).get("stop_below_usd", 10))
+    try:
+        info = sie.balance()
+    except RuntimeError as exc:
+        print(one_line(exc), file=sys.stderr)
+        return 2
+    except Exception as exc:  # httpx status errors and network failures
+        print(f"could not read the SIE balance: {one_line(exc)}", file=sys.stderr)
+        return 2
+    below = info["usd"] < floor
+    if args.json:
+        print(json.dumps({"credits": info["credits"], "usd": info["usd"],
+                          "key_spent_credits": info["key_spent_credits"],
+                          "stop_below_usd": floor, "below_floor": below}))
+    else:
+        spent_usd = info["key_spent_credits"] * sie.CREDIT_USD
+        print(f"Balance: ${info['usd']:.2f} ({info['credits']:,.0f} credits)")
+        print(f"This key has spent {info['key_spent_credits']:,.0f} credits (${spent_usd:.2f})")
+        print(f"Budget floor: ${floor:.2f}; runs {'will stop' if below else 'are allowed'}")
+    return 3 if below else 0
+
+
 def cmd_report(args: argparse.Namespace) -> int:
     from tailorcut.report import print_summary, write_html
 
@@ -210,6 +242,13 @@ def main(argv: list[str] | None = None) -> int:
     rep.add_argument("path", help="the project directory that was run")
     rep.add_argument("--run", help="a run JSON file (default: <path>/.tailorcut/run.json)")
     rep.set_defaults(func=cmd_report)
+
+    bal = sub.add_parser(
+        "balance", help="show the SIE credit balance, this key's spend and the budget floor (needs SIE_API_KEY)",
+        description="Print the SIE balance in dollars and credits, what this key has spent, and the rules.yaml\n"
+                    "budget floor. Exits 3 when the balance is below the floor (runs would stop), 2 on error.")
+    bal.add_argument("--json", action="store_true", help="print one JSON object instead of three lines")
+    bal.set_defaults(func=cmd_balance)
 
     srv = sub.add_parser("serve", help="serve the web page that scans a public GitHub repo by URL",
                          description="Serve the web page: paste a public GitHub URL, the repo is cloned and parsed "
