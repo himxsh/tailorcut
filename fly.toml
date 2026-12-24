@@ -5,7 +5,7 @@ primary_region = "iad"
 
 [env]
   # set the real frontend origin(s) once the Cloudflare site is up
-  TAILORCUT_CORS_ORIGINS = "https://tailorcut.23uec549.workers.dev,http://localhost:3000"
+  TAILORCUT_CORS_ORIGINS = "https://tailorcut.himxsh.workers.dev,https://tailorcut.23uec549.workers.dev,http://localhost:3000"
 
 [http_service]
   internal_port = 8080
